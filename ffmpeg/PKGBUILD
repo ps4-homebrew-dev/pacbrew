@@ -1,13 +1,15 @@
 pkgname=ps4-homebrew-ffmpeg
 pkgver=8.1.3
-pkgrel=3
+pkgrel=4
 pkgdesc='Complete solution to record, convert and stream audio and video'
 arch=('any')
 url='https://ffmpeg.org'
 license=('LGPL' 'GPL')
 options=(!strip !libtool staticlibs)
-source=("https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$pkgver.tar.gz")
-sha256sums=('09f990289327d3ebfedf4fc15cae3f884a65dab7a5aac7bbb5b01ff83900efd9')
+source=("https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$pkgver.tar.gz"
+	"videodec2.patch")
+sha256sums=('09f990289327d3ebfedf4fc15cae3f884a65dab7a5aac7bbb5b01ff83900efd9'
+	    'a6f48ef01cef43201fe5a5c2fe009988080f6c1f7036e181c599c0412ece8db1')
 groups=('ps4-homebrew-dev')
 depends=('ps4-homebrew-zlib' 'ps4-homebrew-openssl' 'ps4-homebrew-freetype'
 	 'ps4-homebrew-libfribidi' 'ps4-homebrew-harfbuzz' 'ps4-homebrew-libass'
@@ -18,6 +20,12 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+
+    cd FFmpeg-n$pkgver
+    # h264_videodec2 / hevc_videodec2: libSceVideodec2 hardware decoding,
+    # into the caller's buffers (mpv's direct rendering) or, with a Vulkan
+    # device (mpv's --hwdec=h264_videodec2-vulkan), into Vulkan frames
+    patch -Np1 -i "${srcdir}/videodec2.patch"
 }
 
 build() {
@@ -35,6 +43,7 @@ build() {
 	--disable-debug --disable-doc --disable-programs \
 	--enable-libass \
 	--enable-libdav1d \
+	--enable-videodec2 \
 	--enable-vulkan \
 	--cc="${CC}" --cxx="${CXX}" --nm="${NM}" --strip="${STRIP}" \
 	--ar="${AR}" --ranlib="${RANLIB}" --pkg-config="${PKG_CONFIG}"
