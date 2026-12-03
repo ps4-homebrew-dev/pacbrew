@@ -87,12 +87,12 @@ index 695214f..84358eb 100644
  extern const FFCodec ff_hevc_videotoolbox_encoder;
  extern const FFCodec ff_hevc_vulkan_encoder;
  extern const FFCodec ff_libkvazaar_encoder;
-diff --git a/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
+diff --git a/b/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
 new file mode 100644
-index 0000000..49459b5
+index 0000000..d2f9be8
 --- /dev/null
 +++ b/libavcodec/videodec2dec.c
-@@ -0,0 +1,2471 @@
+@@ -0,0 +1,2483 @@
 +/*
 + * PlayStation 4/5 hardware video decoder (libSceVideodec2)
 + *
@@ -919,13 +919,9 @@ index 0000000..49459b5
 +    if (ret < 0)
 +        return ret;
 +
-+    /* Reference pictures the stream needs (+1 to be safe), and frame
-+     * buffers for the pictures waiting to be output, plus the ones a GPU
-+     * copy may still read. Unknown: the codec maximum. */
++    /* Reference pictures the stream needs (+1 to be safe). Unknown: the
++     * codec maximum. */
 +    dpb = p->dpb > 0 ? FFMIN(p->dpb + 1, 16) : 16;
-+    s->nb_frames = s->nb_frames_opt ? s->nb_frames_opt
-+                                    : FFMIN(dpb + 4 + (s->use_vulkan ? 2 : 0) +
-+                                            s->pipeline_depth - 1, VD2_MAX_FRAMES);
 +
 +    cfg.resource_type    = 1;
 +    cfg.codec_type       = h264 ? SCE_VIDEODEC2_CODEC_AVC : SCE_VIDEODEC2_CODEC_HEVC;
@@ -962,6 +958,16 @@ index 0000000..49459b5
 +        mem.this_size = sizeof(mem);
 +        ret = vd2_api.QueryDecoderMemoryInfo(&cfg, &mem);
 +    }
++    if (ret && s->pipeline_depth > 1 && !s->pipeline_depth_opt) {
++        /* the PS5's own library refuses deeper pipelines for 10-bit
++         * (PS5MC); should a console do the same here, depth 1 */
++        av_log(avctx, AV_LOG_VERBOSE, "pipeline depth %d refused (0x%08x), using 1\n",
++               s->pipeline_depth, ret);
++        cfg.decode_pipeline_depth = s->pipeline_depth = 1;
++        memset(&mem, 0, sizeof(mem));
++        mem.this_size = sizeof(mem);
++        ret = vd2_api.QueryDecoderMemoryInfo(&cfg, &mem);
++    }
 +    if (ret && dpb < 16) {
 +        av_log(avctx, AV_LOG_VERBOSE, "DPB of %d refused (0x%08x), using 16\n",
 +               dpb, ret);
@@ -978,6 +984,12 @@ index 0000000..49459b5
 +               p->interlaced ? " interlaced" : "", ret);
 +        return AVERROR(ENOSYS);
 +    }
++
++    /* frame buffers: the reference pictures, the pictures waiting to be
++     * output, the ones a GPU copy may still read */
++    s->nb_frames = s->nb_frames_opt ? s->nb_frames_opt
++                                    : FFMIN(dpb + 4 + (s->use_vulkan ? 2 : 0) +
++                                            s->pipeline_depth - 1, VD2_MAX_FRAMES);
 +
 +    if (mem.cpu_memory_size) {
 +        ret = vd2_alloc_cpu(avctx, &s->cpu_mem, mem.cpu_memory_size);
