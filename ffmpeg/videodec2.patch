@@ -87,12 +87,12 @@ index 695214f..84358eb 100644
  extern const FFCodec ff_hevc_videotoolbox_encoder;
  extern const FFCodec ff_hevc_vulkan_encoder;
  extern const FFCodec ff_libkvazaar_encoder;
-diff --git a/b/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
+diff --git a/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
 new file mode 100644
-index 0000000..d2f9be8
+index 0000000..ce4547c
 --- /dev/null
 +++ b/libavcodec/videodec2dec.c
-@@ -0,0 +1,2483 @@
+@@ -0,0 +1,2638 @@
 +/*
 + * PlayStation 4/5 hardware video decoder (libSceVideodec2)
 + *
@@ -136,6 +136,13 @@ index 0000000..d2f9be8
 + * access units at once (option pipeline_depth), each from its own input
 + * buffer. Streams the library refuses continue on FFmpeg's software
 + * decoder (option sw_fallback).
++ *
++ * The library has two decoders: one running on the GPU's compute queues,
++ * and the video decoder hardware (option resource). The hardware one is
++ * tried first; it reads and writes only memory mapped to it, so its input
++ * buffers, workspaces and frame buffers are mapped once the instance is
++ * created. Should it fail before the first picture, the compute decoder
++ * takes over.
 + *
 + * The library is resolved at run time (sceSysmoduleLoadModule + dlsym), so
 + * no extra stub library is needed at link time. Structure layouts follow the
@@ -216,6 +223,13 @@ index 0000000..d2f9be8
 +    uint32_t reserved0;
 +} SceVideodec2DecoderMemoryInfo;
 +
++typedef struct SceVideodec2DirectMemoryInfo {
++    uint64_t this_size;
++    uint64_t memory_size;
++    void    *memory;
++    int64_t  phys;      /* its direct memory offset, checked by the library */
++} SceVideodec2DirectMemoryInfo;
++
 +typedef struct SceVideodec2ComputeConfigInfo {
 +    uint64_t this_size;
 +    uint16_t compute_pipe_id;
@@ -267,6 +281,7 @@ index 0000000..d2f9be8
 +
 +static_assert(sizeof(SceVideodec2DecoderConfigInfo) == 0x48, "config size");
 +static_assert(sizeof(SceVideodec2DecoderMemoryInfo) == 0x48, "memory size");
++static_assert(sizeof(SceVideodec2DirectMemoryInfo)  == 0x20, "direct memory size");
 +static_assert(sizeof(SceVideodec2ComputeConfigInfo) == 0x10, "compute cfg size");
 +static_assert(sizeof(SceVideodec2ComputeMemoryInfo) == 0x18, "compute mem size");
 +static_assert(sizeof(SceVideodec2InputData)         == 0x30, "input size");
@@ -276,6 +291,11 @@ index 0000000..d2f9be8
 +#define SCE_SYSMODULE_VIDEODEC2   0x00cf
 +#define SCE_VIDEODEC2_CODEC_AVC   1
 +#define SCE_VIDEODEC2_CODEC_HEVC  0x000ee049
++
++/* resource types: the decoder on the GPU's compute queues, and the video
++ * decoder hardware (H.264 and HEVC up to 4K on the PS4 Pro and the PS5) */
++#define SCE_VIDEODEC2_RESOURCE_COMPUTE  1
++#define SCE_VIDEODEC2_RESOURCE_HARDWARE 0x12384
 +
 +/* kernel memory types / protections */
 +#define SCE_KERNEL_WB_ONION       0
@@ -311,6 +331,7 @@ index 0000000..d2f9be8
 +                  SceVideodec2FrameBuffer *, SceVideodec2OutputInfo *);
 +    int (*Flush)(void *, SceVideodec2FrameBuffer *, SceVideodec2OutputInfo *);
 +    int (*Reset)(void *);
++    int (*MapDirectMemory)(void *, const SceVideodec2DirectMemoryInfo *);
 +} VD2Api;
 +
 +static VD2Api   vd2_api;
@@ -365,6 +386,8 @@ index 0000000..d2f9be8
 +    LOAD_SYM(Flush);
 +    LOAD_SYM(Reset);
 +#undef LOAD_SYM
++    /* needed by the hardware decoder only */
++    *(void **)&vd2_api.MapDirectMemory = dlsym(handle, "sceVideodec2MapDirectMemory");
 +
 +    vd2_api_status = 0;
 +}
@@ -421,6 +444,8 @@ index 0000000..d2f9be8
 +    int pipeline_depth;     /* in use */
 +    int pipeline_depth_opt; /* 0: auto */
 +    int uhd;
++    int resource_opt;       /* -1: auto (hardware, else compute) */
++    int resource;           /* in use */
 +
 +    void *queue;
 +    void *decoder;
@@ -432,6 +457,10 @@ index 0000000..d2f9be8
 +    VD2Memory cpu_gpu_mem;
 +    VD2Memory input_mem[VD2_INPUT_SLOTS];
 +    int       input_slot;       /* of the access unit last prepared */
++    /* the hardware decoder's input buffers: memory mapped to it cannot be
++     * unmapped, so one block holds all slots, allocated once */
++    VD2Memory input_hw;
++    size_t    input_hw_slot;    /* size of each slot */
 +    VD2Memory frame_mem;
 +
 +    int    nb_frames;
@@ -835,6 +864,7 @@ index 0000000..d2f9be8
 +    s->queue = NULL;
 +    for (int i = 0; i < VD2_INPUT_SLOTS; i++)
 +        vd2_free_mem(&s->input_mem[i]);
++    vd2_free_mem(&s->input_hw);
 +    vd2_free_mem(&s->compute_mem);
 +
 +    ff_h2645_packet_uninit(&s->h2645);
@@ -895,6 +925,73 @@ index 0000000..d2f9be8
 +    return 0;
 +}
 +
++/* Map a block of direct memory to the hardware decoder */
++static int vd2_map_direct(AVCodecContext *avctx, const VD2Memory *mem)
++{
++    VD2Context *s = avctx->priv_data;
++    SceVideodec2DirectMemoryInfo info = { .this_size = sizeof(info) };
++    int ret;
++
++    if (!mem->addr || !mem->size)
++        return 0;
++    if (!vd2_api.MapDirectMemory || mem->phys < 0)
++        return AVERROR(ENOSYS);
++    info.memory_size = mem->size;
++    info.memory      = mem->addr;
++    info.phys        = mem->phys;
++    ret = vd2_api.MapDirectMemory(s->decoder, &info);
++    if (ret)
++        av_log(avctx, AV_LOG_VERBOSE, "sceVideodec2MapDirectMemory of %zu KiB: 0x%08x\n",
++               mem->size >> 10, ret);
++    return ret;
++}
++
++/* The hardware decoder's input buffers: a slot per access unit in flight,
++ * each half a frame buffer (at least 2 MiB) */
++static int vd2_alloc_input_hw(AVCodecContext *avctx)
++{
++    VD2Context *s = avctx->priv_data;
++    const int slots   = FFMIN(s->pipeline_depth + 2, VD2_INPUT_SLOTS);
++    const size_t slot = vd2_align(FFMAX(s->frame_size / 2, 2 << 20), VD2_PAGE);
++
++    if (s->input_hw.addr && s->input_hw_slot >= slot &&
++        s->input_hw.size >= slot * slots)
++        return 0;
++    vd2_free_mem(&s->input_hw);
++    s->input_hw_slot = slot;
++    return vd2_alloc_direct(avctx, &s->input_hw, slot * slots, VD2_PAGE,
++                            SCE_KERNEL_WB_ONION,
++                            SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
++                            SCE_KERNEL_PROT_GPU_RW);
++}
++
++static uint8_t *vd2_input_addr(VD2Context *s)
++{
++    if (s->input_hw.addr)
++        return (uint8_t *)s->input_hw.addr + s->input_slot * s->input_hw_slot;
++    return s->input_mem[s->input_slot].addr;
++}
++
++/* The video decoder hardware failed: on to the compute decoder, unless the
++ * resource was chosen with the option. True to open the decoder again. */
++static int vd2_hw_to_compute(AVCodecContext *avctx, const char *what, int rc)
++{
++    VD2Context *s = avctx->priv_data;
++
++    if (s->resource != SCE_VIDEODEC2_RESOURCE_HARDWARE || s->resource_opt >= 0)
++        return 0;
++    if (rc)
++        av_log(avctx, AV_LOG_WARNING, "the video decoder hardware %s the stream (0x%08x): "
++               "using the compute decoder\n", what, rc);
++    else
++        av_log(avctx, AV_LOG_WARNING, "the video decoder hardware %s the stream: "
++               "using the compute decoder\n", what);
++    vd2_close_decoder(s);
++    vd2_free_mem(&s->input_hw);
++    s->resource = SCE_VIDEODEC2_RESOURCE_COMPUTE;
++    return 1;
++}
++
 +/* (Re)create the decoder instance for the given stream parameters */
 +static int vd2_open_decoder(AVCodecContext *avctx, const VD2Params *p)
 +{
@@ -923,7 +1020,7 @@ index 0000000..d2f9be8
 +     * codec maximum. */
 +    dpb = p->dpb > 0 ? FFMIN(p->dpb + 1, 16) : 16;
 +
-+    cfg.resource_type    = 1;
++    cfg.resource_type    = s->resource;
 +    cfg.codec_type       = h264 ? SCE_VIDEODEC2_CODEC_AVC : SCE_VIDEODEC2_CODEC_HEVC;
 +    if (h264) {
 +        cfg.profile      = 100;                     /* High (covers Baseline/Main) */
@@ -977,6 +1074,8 @@ index 0000000..d2f9be8
 +        mem.this_size = sizeof(mem);
 +        ret = vd2_api.QueryDecoderMemoryInfo(&cfg, &mem);
 +    }
++    if (ret && vd2_hw_to_compute(avctx, "refused", ret))
++        return vd2_open_decoder(avctx, p);
 +    if (ret) {
 +        av_log(avctx, AV_LOG_ERROR,
 +               "sceVideodec2QueryDecoderMemoryInfo (%s %dx%d%s): 0x%08x\n",
@@ -1001,7 +1100,8 @@ index 0000000..d2f9be8
 +    if (mem.gpu_memory_size) {
 +        ret = vd2_alloc_direct(avctx, &s->gpu_mem, mem.gpu_memory_size, VD2_PAGE,
 +                               s->mem_gpu,
-+                               SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_GPU_RW);
++                               SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
++                               SCE_KERNEL_PROT_GPU_RW);
 +        if (ret < 0)
 +            return ret;
 +        mem.gpu_memory      = s->gpu_mem.addr;
@@ -1037,20 +1137,45 @@ index 0000000..d2f9be8
 +    ret = vd2_api.CreateDecoder(&cfg, &mem, &s->decoder);
 +    if (ret) {
 +        s->decoder = NULL;
++        if (vd2_hw_to_compute(avctx, "was not created for", ret))
++            return vd2_open_decoder(avctx, p);
 +        av_log(avctx, AV_LOG_ERROR, "sceVideodec2CreateDecoder: 0x%08x\n", ret);
 +        return AVERROR_EXTERNAL;
 +    }
++    if (s->resource == SCE_VIDEODEC2_RESOURCE_HARDWARE) {
++        /* without, the hardware decoder is not reset (FATAL_STATE) and
++         * refuses to decode */
++        ret = vd2_alloc_input_hw(avctx);
++        if (ret < 0)
++            return ret;
++        ret = vd2_map_direct(avctx, &s->input_hw);
++        if (!ret)
++            ret = vd2_map_direct(avctx, &s->gpu_mem);
++        if (!ret)
++            ret = vd2_map_direct(avctx, &s->cpu_gpu_mem);
++        if (!ret)
++            ret = vd2_map_direct(avctx, &s->frame_mem);
++        if (ret && vd2_hw_to_compute(avctx, "did not map the memory for", ret))
++            return vd2_open_decoder(avctx, p);
++        if (ret) {
++            av_log(avctx, AV_LOG_ERROR, "sceVideodec2MapDirectMemory: 0x%08x\n", ret);
++            return AVERROR_EXTERNAL;
++        }
++    }
 +    ret = vd2_api.Reset(s->decoder);
++    if (ret && vd2_hw_to_compute(avctx, "was not reset for", ret))
++        return vd2_open_decoder(avctx, p);
 +    if (ret) {
 +        av_log(avctx, AV_LOG_ERROR, "sceVideodec2Reset: 0x%08x\n", ret);
 +        return AVERROR_EXTERNAL;
 +    }
 +
 +    av_log(avctx, AV_LOG_INFO,
-+           "%s decoder up to %dx%d, level %u, %s, DPB %d, pipeline %d, output %s: "
++           "%s %s decoder up to %dx%d, level %u, %s, DPB %d, pipeline %d, output %s: "
 +           "decoder memory %"PRIu64" KiB CPU + %"PRIu64" KiB GPU + %"PRIu64
 +           " KiB shared, %d frame buffers of %zu KiB\n",
-+           name, cfg.max_frame_width, cfg.max_frame_height, cfg.max_level,
++           name, s->resource == SCE_VIDEODEC2_RESOURCE_HARDWARE ? "hardware" : "compute",
++           cfg.max_frame_width, cfg.max_frame_height, cfg.max_level,
 +           p->interlaced ? "interlaced" : "progressive", dpb, s->pipeline_depth,
 +           s->use_vulkan ? "Vulkan" : "system memory",
 +           (uint64_t)s->cpu_mem.size >> 10, (uint64_t)s->gpu_mem.size >> 10,
@@ -1457,6 +1582,8 @@ index 0000000..d2f9be8
 +    s->cpu_gpu_mem.phys = s->frame_mem.phys = -1;
 +    for (int i = 0; i < VD2_INPUT_SLOTS; i++)
 +        s->input_mem[i].phys = -1;
++    s->input_hw.phys = -1;
++    s->resource    = s->resource_opt >= 0 ? s->resource_opt : SCE_VIDEODEC2_RESOURCE_HARDWARE;
 +    s->lsb_aligned = -1;
 +    s->cleaning    = s->clean > 0;
 +    s->last_pts    = AV_NOPTS_VALUE;
@@ -1869,6 +1996,21 @@ index 0000000..d2f9be8
 +    vd2_api.Reset(s->decoder);
 +    vd2_resync(s);
 +
++    if (!s->pictures_out && vd2_hw_to_compute(avctx, "failed on", 0)) {
++        VD2Params p = s->cur;
++        if (vd2_open_decoder(avctx, &p) < 0) {
++            s->fatal = 1;
++            return AVERROR_EXTERNAL;
++        }
++        s->fails_before_first = 0;
++        s->fingerprinted      = 0;
++        /* again from the keyframe, rather than wait for the next one */
++        if (s->gop_valid && s->nb_gop) {
++            s->replay_hw = 1;
++            s->gop_next  = 0;
++        }
++        return AVERROR(EAGAIN);
++    }
 +    if (!s->pictures_out) {
 +        if (!s->cleaning && s->clean < 0) {
 +            /* some streams are only accepted without them (seen on the PS5) */
@@ -1956,7 +2098,17 @@ index 0000000..d2f9be8
 +     * ones may still be read by the decoder (and one more for safety) */
 +    s->input_slot = (s->input_slot + 1) % FFMIN(s->pipeline_depth + 2, VD2_INPUT_SLOTS);
 +    mem = &s->input_mem[s->input_slot];
-+    if (need > mem->size) {
++    if (s->input_hw.addr) {
++        /* what the copy below can take: start codes in place of NAL sizes */
++        const size_t used = (size_t)(prepend_extradata ? avctx->extradata_size : 0) * 2 +
++                            (size_t)size + 1024;
++        if (used > s->input_hw_slot) {
++            av_log(avctx, AV_LOG_ERROR, "access unit of %d bytes, larger than the "
++                   "%zu KiB input buffers of the hardware decoder: dropped\n",
++                   size, s->input_hw_slot >> 10);
++            return AVERROR(ENOMEM);
++        }
++    } else if (need > mem->size) {
 +        vd2_free_mem(mem);
 +        ret = vd2_alloc_direct(avctx, mem, FFMAX(need, 1 << 20), VD2_PAGE,
 +                               SCE_KERNEL_WB_ONION,
@@ -1965,7 +2117,7 @@ index 0000000..d2f9be8
 +        if (ret < 0)
 +            return ret;
 +    }
-+    dst = mem->addr;
++    dst = vd2_input_addr(s);
 +
 +    for (int pass = prepend_extradata ? 0 : 1; pass < 2; pass++) {
 +        const uint8_t *buf = pass ? data : avctx->extradata;
@@ -2005,7 +2157,7 @@ index 0000000..d2f9be8
 +    for (int i = 0; i < s->nb_frames; i++)
 +        held += s->frame_busy[i];
 +    if (s->st_pictures || s->st_errors)
-+        av_log(avctx, AV_LOG_INFO,
++        av_log(avctx, AV_LOG_VERBOSE,
 +               "stats: %d pictures in %.1f s (%.1f/s), decode avg %.1f max %.1f ms, "
 +               "%s avg %.1f max %.1f ms, %d of %d frame buffers with the decoder, "
 +               "%d errors\n",
@@ -2046,7 +2198,7 @@ index 0000000..d2f9be8
 +    if (!au_size)
 +        return AVERROR(EAGAIN);
 +
-+    in.au_data  = s->input_mem[s->input_slot].addr;
++    in.au_data  = vd2_input_addr(s);
 +    in.au_size  = au_size;
 +    in.pts_data = 0;
 +    in.dts_data = UINT64_MAX;
@@ -2071,7 +2223,7 @@ index 0000000..d2f9be8
 +            vd2_pop_pts(s);
 +        }
 +        s->st_errors++;
-+        return vd2_failed(avctx, ret, s->input_mem[s->input_slot].addr, au_size);
++        return vd2_failed(avctx, ret, vd2_input_addr(s), au_size);
 +    }
 +
 +    s->errors_in_row = 0;
@@ -2208,6 +2360,7 @@ index 0000000..d2f9be8
 +    s->queue = NULL;
 +    for (int i = 0; i < VD2_INPUT_SLOTS; i++)
 +        vd2_free_mem(&s->input_mem[i]);
++    vd2_free_mem(&s->input_hw);
 +    vd2_free_mem(&s->compute_mem);
 +}
 +
@@ -2507,6 +2660,8 @@ index 0000000..d2f9be8
 +      OFFSET(clean), AV_OPT_TYPE_BOOL, { .i64 = -1 }, -1, 1, VD },
 +    { "uhd", "Decode streams above 1920x1088 (no: leave them to the software decoder)",
 +      OFFSET(uhd), AV_OPT_TYPE_BOOL, { .i64 = 1 }, 0, 1, VD },
++    { "resource", "Decoder: -1 the video decoder hardware, else the compute decoder; 1 compute only; 74628 (0x12384) hardware only",
++      OFFSET(resource_opt), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, INT_MAX, VD },
 +    { "pipeline_depth", "Access units the decoder works on at once (deeper: more throughput, pictures come out later; 0: 4 above 1920x1088, else 1)",
 +      OFFSET(pipeline_depth_opt), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 4, VD },
 +    { "max_initial_errors", "Refused access units before the first picture after which decoding fails (for software fallback)",
