@@ -1,6 +1,6 @@
 pkgname=ps4-homebrew-ffmpeg
 pkgver=8.1.3
-pkgrel=6
+pkgrel=7
 pkgdesc='Complete solution to record, convert and stream audio and video'
 arch=('any')
 url='https://ffmpeg.org'
@@ -9,7 +9,7 @@ options=(!strip !libtool staticlibs)
 source=("https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$pkgver.tar.gz"
 	"videodec2.patch")
 sha256sums=('09f990289327d3ebfedf4fc15cae3f884a65dab7a5aac7bbb5b01ff83900efd9'
-	    'd23dd3af6914ae657ccaafdd79f8f5eeb4e92e18c992acdf0de2172b12cbdb98')
+	    'e5ec129f8a562481621541c7718cc18279a08091a2d9ae68cc2f7e3a2d24007c')
 groups=('ps4-homebrew-dev')
 depends=('ps4-homebrew-zlib' 'ps4-homebrew-openssl' 'ps4-homebrew-freetype'
 	 'ps4-homebrew-libfribidi' 'ps4-homebrew-harfbuzz' 'ps4-homebrew-libass'
@@ -23,8 +23,7 @@ prepare() {
 
     cd FFmpeg-n$pkgver
     # h264_videodec2 / hevc_videodec2: libSceVideodec2 hardware decoding,
-    # into the caller's buffers (mpv's direct rendering) or, with a Vulkan
-    # device (mpv's --hwdec=h264_videodec2-vulkan), into Vulkan frames
+    # into the caller's buffers (mpv's direct rendering)
     patch -Np1 -i "${srcdir}/videodec2.patch"
 }
 

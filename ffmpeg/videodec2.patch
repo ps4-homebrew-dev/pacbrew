@@ -89,10 +89,10 @@ index 695214f..84358eb 100644
  extern const FFCodec ff_libkvazaar_encoder;
 diff --git a/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
 new file mode 100644
-index 0000000..ce4547c
+index 0000000..bd16203
 --- /dev/null
 +++ b/libavcodec/videodec2dec.c
-@@ -0,0 +1,2638 @@
+@@ -0,0 +1,2088 @@
 +/*
 + * PlayStation 4/5 hardware video decoder (libSceVideodec2)
 + *
@@ -125,17 +125,11 @@ index 0000000..ce4547c
 + * the decoder works like any software decoder: mpv only needs
 + * --vd=h264_videodec2,hevc_videodec2.
 + *
-+ * With a Vulkan device (AV_HWDEVICE_TYPE_VULKAN in hw_device_ctx, e.g. mpv's
-+ * --hwdec=h264_videodec2-vulkan) the frame buffers are imported into Vulkan
-+ * once (VK_EXT_external_memory_host) and every picture is copied into an
-+ * AV_PIX_FMT_VULKAN frame on the GPU: no CPU copy at all.
-+ *
 + * The decoder instance is sized from the stream's SPS (interlacing, level,
 + * bit depth, DPB size), and re-created when in-band parameter sets need a
 + * different configuration. Above 1920x1088 the library works on up to four
-+ * access units at once (option pipeline_depth), each from its own input
-+ * buffer. Streams the library refuses continue on FFmpeg's software
-+ * decoder (option sw_fallback).
++ * access units at once, each from its own input buffer. Streams the library
++ * refuses continue on FFmpeg's software decoder (option sw_fallback).
 + *
 + * The library has two decoders: one running on the GPU's compute queues,
 + * and the video decoder hardware (option resource). The hardware one is
@@ -157,7 +151,6 @@ index 0000000..ce4547c
 +#include <string.h>
 +#include <sys/mman.h>
 +
-+#include "libavutil/avassert.h"
 +#include "libavutil/common.h"
 +#include "libavutil/imgutils.h"
 +#include "libavutil/intreadwrite.h"
@@ -165,10 +158,7 @@ index 0000000..ce4547c
 +#include "libavutil/mem.h"
 +#include "libavutil/opt.h"
 +#include "libavutil/pixdesc.h"
-+#include "libavutil/avstring.h"
-+#include "libavutil/hwcontext.h"
 +#include "libavutil/thread.h"
-+#include "libavutil/time.h"
 +
 +#include "avcodec.h"
 +#include "bytestream.h"
@@ -180,11 +170,6 @@ index 0000000..ce4547c
 +#include "hevc/hevc.h"
 +#include "hevc/ps.h"
 +#include "hwconfig.h"
-+
-+#if CONFIG_VULKAN
-+#include "libavutil/hwcontext_vulkan.h"
-+#include "libavutil/vulkan.h"
-+#endif
 +
 +/* ------------------------------------------------------------------------ */
 +/* libSceVideodec2 interface                                                */
@@ -303,6 +288,7 @@ index 0000000..ce4547c
 +#define SCE_KERNEL_PROT_CPU_RW    0x02
 +#define SCE_KERNEL_PROT_CPU_READ  0x01
 +#define SCE_KERNEL_PROT_GPU_RW    0x30
++#define VD2_PROT_ALL (SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ | SCE_KERNEL_PROT_GPU_RW)
 +#define VD2_PAGE                  0x10000 /* 64 KiB */
 +
 +/* provided by libkernel and libSceSysmodule (linked by default by the SDK) */
@@ -407,6 +393,10 @@ index 0000000..ce4547c
 +#define VD2_MAX_RESYNCS          6
 +#define VD2_MAX_KEYFRAME_WAIT    300
 +
++/* the decoder's CPU threads */
++#define VD2_CPU_PRIORITY         700
++#define VD2_CPU_AFFINITY         0x3f
++
 +/* access units kept since the last keyframe, replayed into the software
 + * decoder when the hardware gives up */
 +#define VD2_GOP_MAX_PACKETS      600
@@ -431,21 +421,11 @@ index 0000000..ce4547c
 +    const AVClass *class;
 +
 +    /* options */
-+    int nb_frames_opt;
-+    int force_uhd;
-+    int mem_gpu;
-+    int mem_cpu_gpu;
-+    int mem_frame;
-+    int flush_cache;
-+    int cpu_priority;
-+    int64_t cpu_affinity;
-+    int clean;
-+    int max_initial_errors;
-+    int pipeline_depth;     /* in use */
-+    int pipeline_depth_opt; /* 0: auto */
-+    int uhd;
++    int sw_fallback;
 +    int resource_opt;       /* -1: auto (hardware, else compute) */
++
 +    int resource;           /* in use */
++    int pipeline_depth;     /* access units the decoder works on at once */
 +
 +    void *queue;
 +    void *decoder;
@@ -469,7 +449,6 @@ index 0000000..ce4547c
 +    int    next_frame;
 +
 +    int lsb_aligned;      /* 10-bit layout: -1 unknown, 0 MSB (P010), 1 LSB */
-+    int format_logged;
 +
 +    /* presentation timestamps of access units in flight */
 +    int64_t pts[VD2_MAX_PTS];
@@ -492,7 +471,6 @@ index 0000000..ce4547c
 +    int fails_before_first;
 +    int errors_in_row;
 +    int resyncs;
-+    int fingerprinted;
 +    int no_shrink;       /* the decoder refused a smaller DPB */
 +    int cleaning;        /* strip AUD/SEI/filler from access units */
 +    int need_idr;        /* restart only at an IDR (not at an I slice) */
@@ -500,11 +478,8 @@ index 0000000..ce4547c
 +    int eof;
 +
 +    AVPacket *pkt;
-+    AVFrame  *tmp_frame;
 +
 +    /* software fallback: FFmpeg's own decoder, once the hardware gave up */
-+    int             sw_fallback;
-+    int             sw_threads;
 +    AVCodecContext *sw;
 +    int             sw_eof;          /* flush packet sent */
 +    AVPacket      **gop;             /* since the last start point */
@@ -515,24 +490,8 @@ index 0000000..ce4547c
 +    int             replay_hw;       /* feeding the kept AUs to the hardware */
 +    int             in_trouble;      /* failing since the last picture */
 +    AVFrame        *sw_frame;
-+
-+    /* timing, logged every few seconds (verbose) */
-+    int64_t st_start;
-+    int     st_pictures, st_errors;
-+    int64_t st_decode_us, st_decode_max, st_output_us, st_output_max;
-+
-+    /* Vulkan output */
-+    int use_vulkan;
-+#if CONFIG_VULKAN
-+    FFVulkanContext  vkctx;
-+    int              vk_init;
-+    FFVkExecPool     exec_pool;
-+    AVBufferRef     *vk_mem_ref;       /* the frame pool memory, as host memory */
-+    AVBufferRef     *vk_buf;           /* ... imported as a VkBuffer */
-+    FFVkExecContext *slot_exec[VD2_MAX_FRAMES]; /* last GPU copy reading a slot */
-+    int              vk_host_copy;     /* no import possible: upload from CPU */
-+#endif
 +} VD2Context;
++
 +
 +static size_t vd2_align(size_t v, size_t a)
 +{
@@ -604,235 +563,6 @@ index 0000000..ce4547c
 +}
 +
 +/* ------------------------------------------------------------------------ */
-+/* Vulkan output                                                            */
-+/* ------------------------------------------------------------------------ */
-+
-+#if CONFIG_VULKAN
-+static void vd2_vk_mem_free(void *opaque, uint8_t *data)
-+{
-+    VD2Memory *mem = opaque;
-+    vd2_free_mem(mem);
-+    av_free(mem);
-+}
-+
-+/* wait for every GPU copy that may still read the frame pool */
-+static void vd2_vk_wait_all(VD2Context *s)
-+{
-+    if (!s->vk_init)
-+        return;
-+    for (int i = 0; i < VD2_MAX_FRAMES; i++) {
-+        if (s->slot_exec[i])
-+            ff_vk_exec_wait(&s->vkctx, s->slot_exec[i]);
-+        s->slot_exec[i] = NULL;
-+    }
-+}
-+
-+static void vd2_vk_wait_slot(VD2Context *s, int idx)
-+{
-+    if (s->slot_exec[idx]) {
-+        ff_vk_exec_wait(&s->vkctx, s->slot_exec[idx]);
-+        s->slot_exec[idx] = NULL;
-+    }
-+}
-+
-+static void vd2_vk_uninit(VD2Context *s)
-+{
-+    if (!s->vk_init)
-+        return;
-+    vd2_vk_wait_all(s);
-+    av_buffer_unref(&s->vk_buf);
-+    ff_vk_exec_pool_free(&s->vkctx, &s->exec_pool);
-+    ff_vk_uninit(&s->vkctx);
-+    s->vk_init = 0;
-+}
-+
-+static int vd2_vk_init(AVCodecContext *avctx)
-+{
-+    VD2Context *s = avctx->priv_data;
-+    AVVulkanDeviceQueueFamily *qf;
-+    int ret;
-+
-+    if (s->vk_init)
-+        return 0;
-+
-+    ret = ff_vk_init(&s->vkctx, avctx, avctx->hw_device_ctx, NULL);
-+    if (ret < 0)
-+        return ret;
-+    s->vk_init = 1;
-+
-+    qf = ff_vk_qf_find(&s->vkctx, VK_QUEUE_TRANSFER_BIT, 0);
-+    if (!qf)
-+        qf = ff_vk_qf_find(&s->vkctx, VK_QUEUE_GRAPHICS_BIT, 0);
-+    if (!qf) {
-+        av_log(avctx, AV_LOG_ERROR, "no Vulkan queue for transfers\n");
-+        return AVERROR(ENOSYS);
-+    }
-+    ret = ff_vk_exec_pool_init(&s->vkctx, qf, &s->exec_pool, 4, 0, 0, 0, NULL);
-+    if (ret < 0)
-+        return ret;
-+
-+    s->vk_host_copy = !(s->vkctx.extensions & FF_VK_EXT_EXTERNAL_HOST_MEMORY);
-+    if (s->vk_host_copy)
-+        av_log(avctx, AV_LOG_WARNING,
-+               "VK_EXT_external_memory_host is not enabled on the Vulkan device: "
-+               "pictures are uploaded from the CPU\n");
-+    return 0;
-+}
-+
-+/* Hand the frame pool memory to Vulkan. From here on it is freed only when
-+ * both the decoder and the VkBuffer let go of it. */
-+static int vd2_vk_import_pool(AVCodecContext *avctx)
-+{
-+    VD2Context *s = avctx->priv_data;
-+    VD2Memory *mem;
-+    int ret;
-+
-+    if (s->vk_host_copy)
-+        return 0;
-+
-+    mem = av_memdup(&s->frame_mem, sizeof(*mem));
-+    if (!mem)
-+        return AVERROR(ENOMEM);
-+    s->vk_mem_ref = av_buffer_create(mem->addr, mem->size, vd2_vk_mem_free, mem, 0);
-+    if (!s->vk_mem_ref) {
-+        av_free(mem);
-+        return AVERROR(ENOMEM);
-+    }
-+    /* owned by vk_mem_ref now */
-+    memset(&s->frame_mem, 0, sizeof(s->frame_mem));
-+    s->frame_mem.addr = mem->addr;
-+    s->frame_mem.size = mem->size;
-+    s->frame_mem.phys = -1;
-+
-+    ret = ff_vk_host_map_buffer(&s->vkctx, &s->vk_buf, mem->addr, s->vk_mem_ref,
-+                                VK_BUFFER_USAGE_TRANSFER_SRC_BIT);
-+    if (ret < 0) {
-+        av_log(avctx, AV_LOG_WARNING,
-+               "importing the frame buffers into Vulkan failed (%s): pictures "
-+               "are uploaded from the CPU\n", av_err2str(ret));
-+        s->vk_host_copy = 1;
-+    }
-+    return 0;
-+}
-+
-+static void vd2_vk_release_pool(VD2Context *s)
-+{
-+    vd2_vk_wait_all(s);
-+    av_buffer_unref(&s->vk_buf);
-+    if (s->vk_mem_ref) {
-+        av_buffer_unref(&s->vk_mem_ref);
-+        s->frame_mem.addr = NULL;
-+        s->frame_mem.size = 0;
-+    }
-+}
-+
-+/* (re)create the AVHWFramesContext for the output size and format */
-+static int vd2_vk_frames(AVCodecContext *avctx, int w, int h, enum AVPixelFormat sw)
-+{
-+    AVHWFramesContext *fc;
-+    int ret;
-+
-+    if (avctx->hw_frames_ctx) {
-+        fc = (AVHWFramesContext *)avctx->hw_frames_ctx->data;
-+        if (fc->width == w && fc->height == h && fc->sw_format == sw)
-+            return 0;
-+        av_buffer_unref(&avctx->hw_frames_ctx);
-+    }
-+
-+    avctx->hw_frames_ctx = av_hwframe_ctx_alloc(avctx->hw_device_ctx);
-+    if (!avctx->hw_frames_ctx)
-+        return AVERROR(ENOMEM);
-+    fc = (AVHWFramesContext *)avctx->hw_frames_ctx->data;
-+    fc->format    = AV_PIX_FMT_VULKAN;
-+    fc->sw_format = sw;
-+    fc->width     = w;
-+    fc->height    = h;
-+    ret = av_hwframe_ctx_init(avctx->hw_frames_ctx);
-+    if (ret < 0) {
-+        av_log(avctx, AV_LOG_ERROR, "cannot create Vulkan %s frames: %s\n",
-+               av_get_pix_fmt_name(sw), av_err2str(ret));
-+        av_buffer_unref(&avctx->hw_frames_ctx);
-+    }
-+    return ret;
-+}
-+
-+/* GPU copy of a decoded picture (in the imported pool) into a Vulkan frame */
-+static int vd2_vk_copy(AVCodecContext *avctx, AVFrame *frame, int idx,
-+                       const uint8_t *luma, const uint8_t *chroma, int pitch,
-+                       int w, int h, int bpp)
-+{
-+    VD2Context *s = avctx->priv_data;
-+    FFVulkanContext *vkctx = &s->vkctx;
-+    FFVulkanFunctions *vk = &vkctx->vkfn;
-+    FFVkBuffer *vkb = (FFVkBuffer *)s->vk_buf->data;
-+    const uint8_t *base = s->vk_mem_ref->data;
-+    VkImageMemoryBarrier2 bar[AV_NUM_DATA_POINTERS];
-+    VkBufferImageCopy region[2];
-+    AVVkFrame *vkf;
-+    FFVkExecContext *e;
-+    int nb_bar = 0, nb_images, ret;
-+
-+    region[0] = (VkBufferImageCopy) {
-+        .bufferOffset      = vkb->virtual_offset + (luma - base),
-+        .bufferRowLength   = pitch / bpp,
-+        .imageSubresource.layerCount = 1,
-+        .imageExtent       = { w, h, 1 },
-+    };
-+    region[1] = (VkBufferImageCopy) {
-+        .bufferOffset      = vkb->virtual_offset + (chroma - base),
-+        .bufferRowLength   = pitch / (2 * bpp),
-+        .imageSubresource.layerCount = 1,
-+        .imageExtent       = { (w + 1) / 2, (h + 1) / 2, 1 },
-+    };
-+
-+    e = ff_vk_exec_get(vkctx, &s->exec_pool);
-+    ret = ff_vk_exec_start(vkctx, e);
-+    /* the copies this context ran before are complete now */
-+    for (int i = 0; i < VD2_MAX_FRAMES; i++)
-+        if (s->slot_exec[i] == e)
-+            s->slot_exec[i] = NULL;
-+    if (ret < 0)
-+        return ret;
-+    ret = ff_vk_exec_add_dep_frame(vkctx, e, frame,
-+                                   VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-+                                   VK_PIPELINE_STAGE_2_TRANSFER_BIT);
-+    if (ret < 0)
-+        goto fail;
-+
-+    ff_vk_frame_barrier(vkctx, e, frame, bar, &nb_bar,
-+                        VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
-+                        VK_PIPELINE_STAGE_2_TRANSFER_BIT,
-+                        VK_ACCESS_2_TRANSFER_WRITE_BIT,
-+                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-+                        VK_QUEUE_FAMILY_IGNORED);
-+    vk->CmdPipelineBarrier2(e->buf, &(VkDependencyInfo) {
-+        .sType                   = VK_STRUCTURE_TYPE_DEPENDENCY_INFO,
-+        .pImageMemoryBarriers    = bar,
-+        .imageMemoryBarrierCount = nb_bar,
-+    });
-+
-+    vkf = (AVVkFrame *)frame->data[0];
-+    nb_images = ff_vk_count_images(vkf);
-+    for (int i = 0; i < 2; i++) {
-+        region[i].imageSubresource.aspectMask = ff_vk_aspect_flag(frame, i);
-+        vk->CmdCopyBufferToImage(e->buf, vkb->buf, vkf->img[FFMIN(i, nb_images - 1)],
-+                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region[i]);
-+    }
-+
-+    ret = ff_vk_exec_submit(vkctx, e);
-+    if (ret < 0)
-+        goto fail;
-+    /* the slot is offered to the decoder again only once this has run */
-+    s->slot_exec[idx] = e;
-+    return 0;
-+
-+fail:
-+    ff_vk_exec_discard_deps(vkctx, e);
-+    return ret;
-+}
-+#endif /* CONFIG_VULKAN */
-+
-+/* ------------------------------------------------------------------------ */
 +
 +static void vd2_close_decoder(VD2Context *s)
 +{
@@ -840,9 +570,6 @@ index 0000000..ce4547c
 +        vd2_api.DeleteDecoder(s->decoder);
 +    s->decoder = NULL;
 +
-+#if CONFIG_VULKAN
-+    vd2_vk_release_pool(s);
-+#endif
 +    vd2_free_mem(&s->frame_mem);
 +    vd2_free_mem(&s->cpu_gpu_mem);
 +    vd2_free_mem(&s->gpu_mem);
@@ -851,14 +578,10 @@ index 0000000..ce4547c
 +
 +static void vd2_gop_clear(VD2Context *s);
 +
-+static av_cold int vd2_close(AVCodecContext *avctx)
++/* everything the hardware decoder holds */
++static void vd2_release_hw(VD2Context *s)
 +{
-+    VD2Context *s = avctx->priv_data;
-+
 +    vd2_close_decoder(s);
-+#if CONFIG_VULKAN
-+    vd2_vk_uninit(s);
-+#endif
 +    if (s->queue)
 +        vd2_api.ReleaseComputeQueue(s->queue);
 +    s->queue = NULL;
@@ -866,7 +589,13 @@ index 0000000..ce4547c
 +        vd2_free_mem(&s->input_mem[i]);
 +    vd2_free_mem(&s->input_hw);
 +    vd2_free_mem(&s->compute_mem);
++}
 +
++static av_cold int vd2_close(AVCodecContext *avctx)
++{
++    VD2Context *s = avctx->priv_data;
++
++    vd2_release_hw(s);
 +    ff_h2645_packet_uninit(&s->h2645);
 +    ff_h264_ps_uninit(&s->h264_ps);
 +    ff_hevc_ps_uninit(&s->hevc_ps);
@@ -876,7 +605,6 @@ index 0000000..ce4547c
 +    vd2_gop_clear(s);
 +    av_freep(&s->gop);
 +    av_packet_free(&s->pkt);
-+    av_frame_free(&s->tmp_frame);
 +    return 0;
 +}
 +
@@ -890,39 +618,6 @@ index 0000000..ce4547c
 +    s->waited         = 0;
 +    s->errors_in_row  = 0;
 +    s->eof            = 0;
-+}
-+
-+/* Pick the output: Vulkan frames when the caller gave us a Vulkan device
-+ * and its get_format() accepts them, otherwise system memory. */
-+static int vd2_negotiate_format(AVCodecContext *avctx, int ten_bit)
-+{
-+    VD2Context *s = avctx->priv_data;
-+    const enum AVPixelFormat sw = ten_bit ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
-+    enum AVPixelFormat fmts[3] = { sw, AV_PIX_FMT_NONE, AV_PIX_FMT_NONE };
-+    int fmt;
-+
-+    s->use_vulkan = 0;
-+#if CONFIG_VULKAN
-+    if (avctx->hw_device_ctx &&
-+        ((AVHWDeviceContext *)avctx->hw_device_ctx->data)->type == AV_HWDEVICE_TYPE_VULKAN) {
-+        fmts[0] = AV_PIX_FMT_VULKAN;
-+        fmts[1] = sw;
-+    }
-+#endif
-+    fmt = ff_get_format(avctx, fmts);
-+    if (fmt < 0)
-+        return fmt;
-+#if CONFIG_VULKAN
-+    if (fmt == AV_PIX_FMT_VULKAN) {
-+        int ret = vd2_vk_init(avctx);
-+        if (ret < 0)
-+            return ret;
-+        s->use_vulkan = 1;
-+    }
-+#endif
-+    avctx->pix_fmt    = fmt;
-+    avctx->sw_pix_fmt = sw;
-+    return 0;
 +}
 +
 +/* Map a block of direct memory to the hardware decoder */
@@ -961,8 +656,7 @@ index 0000000..ce4547c
 +    s->input_hw_slot = slot;
 +    return vd2_alloc_direct(avctx, &s->input_hw, slot * slots, VD2_PAGE,
 +                            SCE_KERNEL_WB_ONION,
-+                            SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
-+                            SCE_KERNEL_PROT_GPU_RW);
++                            VD2_PROT_ALL);
 +}
 +
 +static uint8_t *vd2_input_addr(VD2Context *s)
@@ -999,8 +693,10 @@ index 0000000..ce4547c
 +    SceVideodec2DecoderConfigInfo cfg = { .this_size = sizeof(cfg) };
 +    SceVideodec2DecoderMemoryInfo mem = { .this_size = sizeof(mem) };
 +    const int h264 = avctx->codec_id == AV_CODEC_ID_H264;
-+    const int uhd  = p->uhd || s->force_uhd;
++    const int uhd  = p->uhd;
 +    const char *name = h264 ? "H.264" : (p->ten_bit ? "HEVC Main10" : "HEVC");
++    enum AVPixelFormat fmts[] = { p->ten_bit ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12,
++                                  AV_PIX_FMT_NONE };
 +    uint32_t default_level;
 +    int dpb, ret;
 +
@@ -1009,12 +705,12 @@ index 0000000..ce4547c
 +    /* Auto: 4 for UHD, where one picture can take longer than a frame
 +     * interval (4K H.264 at ~120 Mbit/s: ~18 ms a call at depth 2 with
 +     * pictures behind, ~4 ms at depth 4 and smooth), 1 otherwise. */
-+    s->pipeline_depth = s->pipeline_depth_opt ? s->pipeline_depth_opt
-+                                              : uhd ? 4 : 1;
++    s->pipeline_depth = uhd ? 4 : 1;
 +
-+    ret = vd2_negotiate_format(avctx, p->ten_bit);
++    ret = ff_get_format(avctx, fmts);
 +    if (ret < 0)
 +        return ret;
++    avctx->pix_fmt = avctx->sw_pix_fmt = ret;
 +
 +    /* Reference pictures the stream needs (+1 to be safe). Unknown: the
 +     * codec maximum. */
@@ -1037,8 +733,8 @@ index 0000000..ce4547c
 +     * work on several at once (the output order is the same either way). */
 +    cfg.decode_pipeline_depth = s->pipeline_depth;
 +    cfg.compute_queue         = s->queue;
-+    cfg.cpu_affinity_mask     = s->cpu_affinity;
-+    cfg.cpu_thread_priority   = s->cpu_priority;
++    cfg.cpu_affinity_mask     = VD2_CPU_AFFINITY;
++    cfg.cpu_thread_priority   = VD2_CPU_PRIORITY;
 +    cfg.optimize_progressive_video = !p->interlaced;
 +
 +    /* streams tagged above the default level are refused otherwise */
@@ -1055,7 +751,7 @@ index 0000000..ce4547c
 +        mem.this_size = sizeof(mem);
 +        ret = vd2_api.QueryDecoderMemoryInfo(&cfg, &mem);
 +    }
-+    if (ret && s->pipeline_depth > 1 && !s->pipeline_depth_opt) {
++    if (ret && s->pipeline_depth > 1) {
 +        /* the PS5's own library refuses deeper pipelines for 10-bit
 +         * (PS5MC); should a console do the same here, depth 1 */
 +        av_log(avctx, AV_LOG_VERBOSE, "pipeline depth %d refused (0x%08x), using 1\n",
@@ -1084,11 +780,8 @@ index 0000000..ce4547c
 +        return AVERROR(ENOSYS);
 +    }
 +
-+    /* frame buffers: the reference pictures, the pictures waiting to be
-+     * output, the ones a GPU copy may still read */
-+    s->nb_frames = s->nb_frames_opt ? s->nb_frames_opt
-+                                    : FFMIN(dpb + 4 + (s->use_vulkan ? 2 : 0) +
-+                                            s->pipeline_depth - 1, VD2_MAX_FRAMES);
++    /* frame buffers: the reference pictures and those waiting for output */
++    s->nb_frames = FFMIN(dpb + 4 + s->pipeline_depth - 1, VD2_MAX_FRAMES);
 +
 +    if (mem.cpu_memory_size) {
 +        ret = vd2_alloc_cpu(avctx, &s->cpu_mem, mem.cpu_memory_size);
@@ -1099,9 +792,7 @@ index 0000000..ce4547c
 +    }
 +    if (mem.gpu_memory_size) {
 +        ret = vd2_alloc_direct(avctx, &s->gpu_mem, mem.gpu_memory_size, VD2_PAGE,
-+                               s->mem_gpu,
-+                               SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
-+                               SCE_KERNEL_PROT_GPU_RW);
++                               SCE_KERNEL_WC_GARLIC, VD2_PROT_ALL);
 +        if (ret < 0)
 +            return ret;
 +        mem.gpu_memory      = s->gpu_mem.addr;
@@ -1109,9 +800,7 @@ index 0000000..ce4547c
 +    }
 +    if (mem.cpu_gpu_memory_size) {
 +        ret = vd2_alloc_direct(avctx, &s->cpu_gpu_mem, mem.cpu_gpu_memory_size,
-+                               VD2_PAGE, s->mem_cpu_gpu,
-+                               SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
-+                               SCE_KERNEL_PROT_GPU_RW);
++                               VD2_PAGE, SCE_KERNEL_WB_ONION, VD2_PROT_ALL);
 +        if (ret < 0)
 +            return ret;
 +        mem.cpu_gpu_memory      = s->cpu_gpu_mem.addr;
@@ -1121,18 +810,10 @@ index 0000000..ce4547c
 +    s->frame_size = vd2_align(mem.max_frame_buffer_size,
 +                              FFMAX(VD2_PAGE, mem.frame_buffer_alignment));
 +    ret = vd2_alloc_direct(avctx, &s->frame_mem, s->frame_size * s->nb_frames,
-+                           mem.frame_buffer_alignment, s->mem_frame,
-+                           SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
-+                           SCE_KERNEL_PROT_GPU_RW);
++                           mem.frame_buffer_alignment, SCE_KERNEL_WB_ONION,
++                           VD2_PROT_ALL);
 +    if (ret < 0)
 +        return ret;
-+#if CONFIG_VULKAN
-+    if (s->use_vulkan) {
-+        ret = vd2_vk_import_pool(avctx);
-+        if (ret < 0)
-+            return ret;
-+    }
-+#endif
 +
 +    ret = vd2_api.CreateDecoder(&cfg, &mem, &s->decoder);
 +    if (ret) {
@@ -1171,13 +852,12 @@ index 0000000..ce4547c
 +    }
 +
 +    av_log(avctx, AV_LOG_INFO,
-+           "%s %s decoder up to %dx%d, level %u, %s, DPB %d, pipeline %d, output %s: "
++           "%s %s decoder up to %dx%d, level %u, %s, DPB %d, pipeline %d: "
 +           "decoder memory %"PRIu64" KiB CPU + %"PRIu64" KiB GPU + %"PRIu64
 +           " KiB shared, %d frame buffers of %zu KiB\n",
 +           name, s->resource == SCE_VIDEODEC2_RESOURCE_HARDWARE ? "hardware" : "compute",
 +           cfg.max_frame_width, cfg.max_frame_height, cfg.max_level,
 +           p->interlaced ? "interlaced" : "progressive", dpb, s->pipeline_depth,
-+           s->use_vulkan ? "Vulkan" : "system memory",
 +           (uint64_t)s->cpu_mem.size >> 10, (uint64_t)s->gpu_mem.size >> 10,
 +           (uint64_t)s->cpu_gpu_mem.size >> 10, s->nb_frames, s->frame_size >> 10);
 +
@@ -1486,15 +1166,6 @@ index 0000000..ce4547c
 +    return size > 0;
 +}
 +
-+/* Above 1920x1088: by default yes. A demanding 4K H.264 picture can take
-+ * ~40 ms, which only keeps up at 30 fps with a deeper pipeline (see
-+ * vd2_open_decoder); uhd=0 leaves such streams to FFmpeg's own decoder. */
-+static int vd2_uhd_allowed(AVCodecContext *avctx)
-+{
-+    VD2Context *s = avctx->priv_data;
-+    return s->uhd;
-+}
-+
 +static int vd2_params_differ(const VD2Context *s, const VD2Params *p)
 +{
 +    const VD2Params *cur = &s->cur;
@@ -1544,11 +1215,6 @@ index 0000000..ce4547c
 +    ret = vd2_parse_ps(avctx, ps, ps_size, &p);
 +    if (ret <= 0)
 +        return ret;
-+    if (p.uhd && !vd2_uhd_allowed(avctx)) {
-+        av_log(avctx, AV_LOG_INFO,
-+               "the stream is above 1920x1088: left to the software decoder (option uhd)\n");
-+        return AVERROR(ENOSYS);
-+    }
 +    if (!vd2_params_differ(s, &p))
 +        return 0;
 +
@@ -1585,7 +1251,6 @@ index 0000000..ce4547c
 +    s->input_hw.phys = -1;
 +    s->resource    = s->resource_opt >= 0 ? s->resource_opt : SCE_VIDEODEC2_RESOURCE_HARDWARE;
 +    s->lsb_aligned = -1;
-+    s->cleaning    = s->clean > 0;
 +    s->last_pts    = AV_NOPTS_VALUE;
 +
 +    ff_thread_once(&vd2_api_once, vd2_api_load);
@@ -1629,8 +1294,7 @@ index 0000000..ce4547c
 +    } else if (avctx->pix_fmt != AV_PIX_FMT_NONE &&
 +               avctx->pix_fmt != AV_PIX_FMT_YUV420P &&
 +               avctx->pix_fmt != AV_PIX_FMT_YUVJ420P &&
-+               avctx->pix_fmt != AV_PIX_FMT_NV12 &&
-+               avctx->pix_fmt != AV_PIX_FMT_VULKAN) {
++               avctx->pix_fmt != AV_PIX_FMT_NV12) {
 +        av_log(avctx, AV_LOG_VERBOSE, "unsupported pixel format %s\n",
 +               av_get_pix_fmt_name(avctx->pix_fmt));
 +        return AVERROR(ENOSYS);
@@ -1656,16 +1320,8 @@ index 0000000..ce4547c
 +            return ret;
 +    }
 +
-+    if ((p.uhd || s->force_uhd) && !vd2_uhd_allowed(avctx)) {
-+        av_log(avctx, AV_LOG_INFO,
-+               "%dx%d: above 1920x1088, left to the software decoder (option uhd)\n",
-+               w, h);
-+        return AVERROR(ENOSYS);
-+    }
-+
-+    s->pkt       = av_packet_alloc();
-+    s->tmp_frame = av_frame_alloc();
-+    if (!s->pkt || !s->tmp_frame)
++    s->pkt = av_packet_alloc();
++    if (!s->pkt)
 +        return AVERROR(ENOMEM);
 +
 +    /* compute queue the decoder runs its GPU work on */
@@ -1675,9 +1331,7 @@ index 0000000..ce4547c
 +        return AVERROR_EXTERNAL;
 +    }
 +    ret = vd2_alloc_direct(avctx, &s->compute_mem, cmem.cpu_gpu_memory_size,
-+                           VD2_PAGE, s->mem_cpu_gpu,
-+                           SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
-+                           SCE_KERNEL_PROT_GPU_RW);
++                           VD2_PAGE, SCE_KERNEL_WB_ONION, VD2_PROT_ALL);
 +    if (ret < 0)
 +        return ret;
 +    cmem.cpu_gpu_memory      = s->compute_mem.addr;
@@ -1693,8 +1347,7 @@ index 0000000..ce4547c
 +     * when needed */
 +    ret = vd2_alloc_direct(avctx, &s->input_mem[0], 1 << 20, VD2_PAGE,
 +                           SCE_KERNEL_WB_ONION,
-+                           SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
-+                           SCE_KERNEL_PROT_GPU_RW);
++                           VD2_PROT_ALL);
 +    if (ret < 0)
 +        return ret;
 +
@@ -1725,11 +1378,6 @@ index 0000000..ce4547c
 +        int i = (s->next_frame + n) % s->nb_frames;
 +        if (!s->frame_busy[i]) {
 +            s->next_frame = (i + 1) % s->nb_frames;
-+#if CONFIG_VULKAN
-+            /* a GPU copy may still be reading it */
-+            if (s->vk_init)
-+                vd2_vk_wait_slot(s, i);
-+#endif
 +            return i;
 +        }
 +    }
@@ -1770,18 +1418,6 @@ index 0000000..ce4547c
 +    return pts;
 +}
 +
-+static void vd2_invalidate(const void *data, size_t size)
-+{
-+#if ARCH_X86
-+    const uint8_t *p = (const uint8_t *)((uintptr_t)data & ~(uintptr_t)63);
-+    const uint8_t *e = (const uint8_t *)data + size;
-+
-+    for (; p < e; p += 64)
-+        __builtin_ia32_clflush(p);
-+    __builtin_ia32_mfence();
-+#endif
-+}
-+
 +static void vd2_detect_alignment(AVCodecContext *avctx, VD2Context *s,
 +                                 const uint8_t *data, int pitch, int w, int h)
 +{
@@ -1816,7 +1452,7 @@ index 0000000..ce4547c
 +}
 +
 +/* CPU copy of a picture into a system memory frame (NV12 / P010) */
-+static int vd2_copy_sw(AVCodecContext *avctx, AVFrame *dst, const uint8_t *luma,
++static void vd2_copy_sw(AVCodecContext *avctx, AVFrame *dst, const uint8_t *luma,
 +                       const uint8_t *chroma, int pitch, int w, int h)
 +{
 +    VD2Context *s = avctx->priv_data;
@@ -1832,7 +1468,6 @@ index 0000000..ce4547c
 +        av_image_copy_plane(dst->data[1], dst->linesize[1],
 +                            chroma, pitch, FFALIGN(w, 2) * bpp, (h + 1) / 2);
 +    }
-+    return 0;
 +}
 +
 +static int vd2_output(AVCodecContext *avctx, const SceVideodec2OutputInfo *out,
@@ -1840,9 +1475,6 @@ index 0000000..ce4547c
 +{
 +    VD2Context *s = avctx->priv_data;
 +    const int ten_bit = s->cur.ten_bit;
-+#if CONFIG_VULKAN
-+    const enum AVPixelFormat sw = ten_bit ? AV_PIX_FMT_P010 : AV_PIX_FMT_NV12;
-+#endif
 +    const uint8_t *luma, *chroma;
 +    int idx, pitch, w, h, ret;
 +
@@ -1858,14 +1490,6 @@ index 0000000..ce4547c
 +    pitch = ten_bit ? (out->frame_pitch_in_bytes ? out->frame_pitch_in_bytes
 +                                                 : out->frame_pitch * 2)
 +                    : out->frame_pitch;
-+
-+    if (!s->format_logged) {
-+        s->format_logged = 1;
-+        av_log(avctx, AV_LOG_INFO,
-+               "first picture %ux%u, format %u, pitch %u (%u bytes), pictures %u\n",
-+               out->frame_width, out->frame_height, out->frame_format,
-+               out->frame_pitch, out->frame_pitch_in_bytes, out->picture_count);
-+    }
 +
 +    /* visible size: the stream's own dimensions if they fit (cropping of the
 +     * coded 16-line alignment), otherwise what the decoder reports */
@@ -1884,62 +1508,12 @@ index 0000000..ce4547c
 +
 +    luma   = out->frame_buffer;
 +    chroma = luma + (size_t)pitch * out->frame_height;
-+
-+#if CONFIG_VULKAN
-+    if (s->use_vulkan && !(ten_bit && s->lsb_aligned < 0) &&
-+        !(ten_bit && s->lsb_aligned == 1) && !s->vk_host_copy) {
-+        /* GPU copy straight from the frame buffer */
-+        ret = vd2_vk_frames(avctx, w, h, sw);
-+        if (ret < 0)
-+            goto done;
-+        ret = ff_get_buffer(avctx, frame, 0);
-+        if (ret < 0)
-+            goto done;
-+        ret = vd2_vk_copy(avctx, frame, idx, luma, chroma, pitch, w, h,
-+                          ten_bit ? 2 : 1);
-+        if (ret < 0)
-+            goto done;
-+    } else
-+#endif
-+    {
-+        /* onion memory is snooped: the CPU never holds a stale line of it */
-+        if (s->flush_cache > 0 ||
-+            (s->flush_cache < 0 && s->mem_frame != SCE_KERNEL_WB_ONION))
-+            vd2_invalidate(luma, (size_t)pitch * out->frame_height * 3 / 2);
-+        if (ten_bit && s->lsb_aligned < 0)
-+            vd2_detect_alignment(avctx, s, luma, pitch, w, h);
-+
-+        if (!s->use_vulkan) {
-+            ret = ff_get_buffer(avctx, frame, 0);
-+            if (ret < 0)
-+                goto done;
-+            vd2_copy_sw(avctx, frame, luma, chroma, pitch, w, h);
-+        }
-+#if CONFIG_VULKAN
-+        else {
-+            /* LSB-aligned 10-bit, or no host memory import: via the CPU */
-+            AVFrame *tmp = s->tmp_frame;
-+            av_frame_unref(tmp);
-+            tmp->format = sw;
-+            tmp->width  = w;
-+            tmp->height = h;
-+            ret = av_frame_get_buffer(tmp, 0);
-+            if (ret < 0)
-+                goto done;
-+            vd2_copy_sw(avctx, tmp, luma, chroma, pitch, w, h);
-+            ret = vd2_vk_frames(avctx, w, h, sw);
-+            if (ret < 0)
-+                goto done;
-+            ret = ff_get_buffer(avctx, frame, 0);
-+            if (ret < 0)
-+                goto done;
-+            ret = av_hwframe_transfer_data(frame, tmp, 0);
-+            av_frame_unref(tmp);
-+            if (ret < 0)
-+                goto done;
-+        }
-+#endif
-+    }
++    if (ten_bit && s->lsb_aligned < 0)
++        vd2_detect_alignment(avctx, s, luma, pitch, w, h);
++    ret = ff_get_buffer(avctx, frame, 0);
++    if (ret < 0)
++        goto done;
++    vd2_copy_sw(avctx, frame, luma, chroma, pitch, w, h);
 +
 +    frame->pts      = vd2_pop_pts(s);
 +    if (frame->pts != AV_NOPTS_VALUE)
@@ -1957,29 +1531,20 @@ index 0000000..ce4547c
 +done:
 +    if (ret < 0)
 +        av_frame_unref(frame);
-+    /* the picture is out (or its GPU copy is queued): the buffer is ours */
++    /* the picture is out: the buffer is ours */
 +    s->frame_busy[idx] = 0;
 +    return ret;
 +}
 +
-+static void vd2_fingerprint(AVCodecContext *avctx, const uint8_t *data, int size)
++/* before the first picture: try again from the keyframe, rather than wait
++ * for the next one */
++static void vd2_restart(VD2Context *s)
 +{
-+    VD2Context *s = avctx->priv_data;
-+    const uint8_t *pos = NULL;
-+    char types[256] = "";
-+    int n = 0;
-+    VD2Nal nal;
-+
-+    while (vd2_next_nal(data, size, &pos, &nal) && n < 40) {
-+        av_strlcatf(types, sizeof(types), "%s%d(%d)", n++ ? " " : "",
-+                    vd2_nal_type(avctx, &nal), nal.size);
++    s->fails_before_first = 0;
++    if (s->gop_valid && s->nb_gop) {
++        s->replay_hw = 1;
++        s->gop_next  = 0;
 +    }
-+    av_log(avctx, AV_LOG_WARNING,
-+           "refused access unit: %d bytes, NAL units type(size): %s; stream: %s; "
-+           "decoder: %s, level %d, DPB %d%s\n",
-+           size, types, s->stream_desc[0] ? s->stream_desc : "no SPS seen",
-+           s->cur.interlaced ? "interlaced" : "progressive", s->cur.level,
-+           s->cur.dpb, s->cur.uhd ? ", UHD" : "");
 +}
 +
 +/* The decoder is not producing pictures (refusals, or holding on to every
@@ -2002,28 +1567,16 @@ index 0000000..ce4547c
 +            s->fatal = 1;
 +            return AVERROR_EXTERNAL;
 +        }
-+        s->fails_before_first = 0;
-+        s->fingerprinted      = 0;
-+        /* again from the keyframe, rather than wait for the next one */
-+        if (s->gop_valid && s->nb_gop) {
-+            s->replay_hw = 1;
-+            s->gop_next  = 0;
-+        }
++        vd2_restart(s);
 +        return AVERROR(EAGAIN);
 +    }
 +    if (!s->pictures_out) {
-+        if (!s->cleaning && s->clean < 0) {
++        if (!s->cleaning) {
 +            /* some streams are only accepted without them (seen on the PS5) */
 +            av_log(avctx, AV_LOG_WARNING,
 +                   "%s; retrying without SEI/AUD/filler NAL units\n", what);
-+            s->cleaning           = 1;
-+            s->fails_before_first = 0;
-+            s->fingerprinted      = 0;
-+            /* again from the keyframe, rather than wait for the next one */
-+            if (s->gop_valid && s->nb_gop) {
-+                s->replay_hw = 1;
-+                s->gop_next  = 0;
-+            }
++            s->cleaning = 1;
++            vd2_restart(s);
 +            return AVERROR(EAGAIN);
 +        }
 +        av_log(avctx, AV_LOG_ERROR, "%s without producing a picture; giving up\n",
@@ -2045,7 +1598,7 @@ index 0000000..ce4547c
 +
 +/* A decode failure. Returns AVERROR(EAGAIN) to carry on, or an error that
 + * makes the caller give up (mpv then falls back to software decoding). */
-+static int vd2_failed(AVCodecContext *avctx, int rc, const uint8_t *data, int size)
++static int vd2_failed(AVCodecContext *avctx, int rc)
 +{
 +    VD2Context *s = avctx->priv_data;
 +
@@ -2056,15 +1609,10 @@ index 0000000..ce4547c
 +        else
 +            av_log(avctx, AV_LOG_WARNING, "decoder reported an error frame\n");
 +    }
-+    if (!s->fingerprinted) {
-+        s->fingerprinted = 1;
-+        vd2_fingerprint(avctx, data, size);
-+    }
-+
 +    s->in_trouble = 1;
 +    if (!s->pictures_out) {
 +        /* nothing shown yet: do not keep the user waiting */
-+        if (++s->fails_before_first >= s->max_initial_errors) {
++        if (++s->fails_before_first >= VD2_FAILS_BEFORE_FIRST) {
 +            char what[64];
 +            snprintf(what, sizeof(what), "the decoder refused %d access units",
 +                     s->fails_before_first);
@@ -2112,8 +1660,7 @@ index 0000000..ce4547c
 +        vd2_free_mem(mem);
 +        ret = vd2_alloc_direct(avctx, mem, FFMAX(need, 1 << 20), VD2_PAGE,
 +                               SCE_KERNEL_WB_ONION,
-+                               SCE_KERNEL_PROT_CPU_RW | SCE_KERNEL_PROT_CPU_READ |
-+                               SCE_KERNEL_PROT_GPU_RW);
++                               VD2_PROT_ALL);
 +        if (ret < 0)
 +            return ret;
 +    }
@@ -2143,40 +1690,9 @@ index 0000000..ce4547c
 +    return 0;
 +}
 +
-+static void vd2_stats(AVCodecContext *avctx, int64_t now)
-+{
-+    VD2Context *s = avctx->priv_data;
-+    const double secs = (now - s->st_start) / 1e6;
-+    int held = 0;
-+
-+    if (!s->st_start || now - s->st_start < 5000000) {
-+        if (!s->st_start)
-+            s->st_start = now;
-+        return;
-+    }
-+    for (int i = 0; i < s->nb_frames; i++)
-+        held += s->frame_busy[i];
-+    if (s->st_pictures || s->st_errors)
-+        av_log(avctx, AV_LOG_VERBOSE,
-+               "stats: %d pictures in %.1f s (%.1f/s), decode avg %.1f max %.1f ms, "
-+               "%s avg %.1f max %.1f ms, %d of %d frame buffers with the decoder, "
-+               "%d errors\n",
-+               s->st_pictures, secs, s->st_pictures / secs,
-+               s->st_pictures ? s->st_decode_us / 1e3 / s->st_pictures : 0.0,
-+               s->st_decode_max / 1e3,
-+               s->use_vulkan ? "Vulkan upload" : "copy",
-+               s->st_pictures ? s->st_output_us / 1e3 / s->st_pictures : 0.0,
-+               s->st_output_max / 1e3, held, s->nb_frames, s->st_errors);
-+    s->st_start      = now;
-+    s->st_pictures   = s->st_errors = 0;
-+    s->st_decode_us  = s->st_decode_max = 0;
-+    s->st_output_us  = s->st_output_max = 0;
-+}
-+
 +static int vd2_submit(AVCodecContext *avctx, const uint8_t *data, int size,
 +                      int prepend_extradata, AVFrame *frame)
 +{
-+    int64_t t0, t1, t2;
 +    VD2Context *s = avctx->priv_data;
 +    SceVideodec2InputData   in  = { .this_size = sizeof(in) };
 +    SceVideodec2FrameBuffer fb  = { .this_size = sizeof(fb) };
@@ -2206,14 +1722,9 @@ index 0000000..ce4547c
 +    fb.frame_buffer      = vd2_frame_addr(s, idx);
 +    fb.frame_buffer_size = s->frame_size;
 +
-+    t0  = av_gettime_relative();
 +    ret = vd2_api.Decode(s->decoder, &in, &fb, &out);
-+    t1  = av_gettime_relative();
 +    if (fb.is_accepted)
 +        s->frame_busy[idx] = 1;
-+    s->st_decode_us  += t1 - t0;
-+    s->st_decode_max  = FFMAX(s->st_decode_max, t1 - t0);
-+    vd2_stats(avctx, t1);
 +
 +    if (ret || out.is_error_frame) {
 +        /* a damaged picture: drop it, but keep its buffer and pts in step */
@@ -2222,19 +1733,11 @@ index 0000000..ce4547c
 +            s->frame_busy[out_idx] = 0;
 +            vd2_pop_pts(s);
 +        }
-+        s->st_errors++;
-+        return vd2_failed(avctx, ret, vd2_input_addr(s), au_size);
++        return vd2_failed(avctx, ret);
 +    }
 +
 +    s->errors_in_row = 0;
-+    ret = vd2_output(avctx, &out, frame);
-+    t2  = av_gettime_relative();
-+    if (ret >= 0) {
-+        s->st_pictures++;
-+        s->st_output_us += t2 - t1;
-+        s->st_output_max = FFMAX(s->st_output_max, t2 - t1);
-+    }
-+    return ret;
++    return vd2_output(avctx, &out, frame);
 +}
 +
 +static int vd2_drain(AVCodecContext *avctx, AVFrame *frame)
@@ -2348,22 +1851,6 @@ index 0000000..ce4547c
 +    s->gop_bytes += pkt->size;
 +}
 +
-+/* everything the hardware decoder holds */
-+static void vd2_release_hw(VD2Context *s)
-+{
-+    vd2_close_decoder(s);
-+#if CONFIG_VULKAN
-+    vd2_vk_uninit(s);
-+#endif
-+    if (s->queue)
-+        vd2_api.ReleaseComputeQueue(s->queue);
-+    s->queue = NULL;
-+    for (int i = 0; i < VD2_INPUT_SLOTS; i++)
-+        vd2_free_mem(&s->input_mem[i]);
-+    vd2_free_mem(&s->input_hw);
-+    vd2_free_mem(&s->compute_mem);
-+}
-+
 +static int vd2_start_sw(AVCodecContext *avctx)
 +{
 +    VD2Context *s = avctx->priv_data;
@@ -2397,7 +1884,6 @@ index 0000000..ce4547c
 +    sw->field_order         = avctx->field_order;
 +    sw->flags               = avctx->flags;
 +    sw->flags2              = avctx->flags2;
-+    sw->thread_count        = s->sw_threads;
 +    sw->thread_type         = FF_THREAD_FRAME | FF_THREAD_SLICE;
 +    /* the packets are Annex-B (mp4toannexb ran): avcC/hvcC would make the
 +     * decoder read them as length-prefixed */
@@ -2652,50 +2138,14 @@ index 0000000..ce4547c
 +#define OFFSET(x) offsetof(VD2Context, x)
 +#define VD AV_OPT_FLAG_VIDEO_PARAM | AV_OPT_FLAG_DECODING_PARAM
 +static const AVOption vd2_options[] = {
-+    { "frames", "Number of output frame buffers handed to the decoder (0: from the stream's DPB size)",
-+      OFFSET(nb_frames_opt), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, VD2_MAX_FRAMES, VD },
-+    { "force_uhd", "Configure the decoder for up to 3840x2176 even if the stream size is unknown",
-+      OFFSET(force_uhd), AV_OPT_TYPE_BOOL, { .i64 = 0 }, 0, 1, VD },
-+    { "clean", "Pass only slices, parameter sets and end markers to the decoder (drop AUD, SEI, filler, ...); auto: when the stream is refused",
-+      OFFSET(clean), AV_OPT_TYPE_BOOL, { .i64 = -1 }, -1, 1, VD },
-+    { "uhd", "Decode streams above 1920x1088 (no: leave them to the software decoder)",
-+      OFFSET(uhd), AV_OPT_TYPE_BOOL, { .i64 = 1 }, 0, 1, VD },
-+    { "resource", "Decoder: -1 the video decoder hardware, else the compute decoder; 1 compute only; 74628 (0x12384) hardware only",
-+      OFFSET(resource_opt), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, INT_MAX, VD },
-+    { "pipeline_depth", "Access units the decoder works on at once (deeper: more throughput, pictures come out later; 0: 4 above 1920x1088, else 1)",
-+      OFFSET(pipeline_depth_opt), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 4, VD },
-+    { "max_initial_errors", "Refused access units before the first picture after which decoding fails (for software fallback)",
-+      OFFSET(max_initial_errors), AV_OPT_TYPE_INT, { .i64 = VD2_FAILS_BEFORE_FIRST }, 1, 1000, VD },
-+    { "gpu_mem_type", "Kernel memory type of the decoder's GPU memory",
-+      OFFSET(mem_gpu), AV_OPT_TYPE_INT, { .i64 = SCE_KERNEL_WC_GARLIC }, 0, 15, VD },
-+    { "shared_mem_type", "Kernel memory type of the decoder's CPU/GPU shared memory",
-+      OFFSET(mem_cpu_gpu), AV_OPT_TYPE_INT, { .i64 = SCE_KERNEL_WB_ONION }, 0, 15, VD },
-+    { "frame_mem_type", "Kernel memory type of the output frame buffers",
-+      OFFSET(mem_frame), AV_OPT_TYPE_INT, { .i64 = SCE_KERNEL_WB_ONION }, 0, 15, VD },
-+    { "flush_cache", "Drop stale CPU cache lines of a picture before copying it on the CPU (auto: only for frame memory that is not CPU-coherent)",
-+      OFFSET(flush_cache), AV_OPT_TYPE_BOOL, { .i64 = -1 }, -1, 1, VD },
 +    { "sw_fallback", "Continue with FFmpeg's software decoder when the hardware refuses the stream",
 +      OFFSET(sw_fallback), AV_OPT_TYPE_BOOL, { .i64 = 1 }, 0, 1, VD },
-+    { "sw_threads", "Threads of the software fallback decoder (0: one per CPU)",
-+      OFFSET(sw_threads), AV_OPT_TYPE_INT, { .i64 = 0 }, 0, 16, VD },
-+    { "cpu_priority", "Priority of the decoder's CPU threads",
-+      OFFSET(cpu_priority), AV_OPT_TYPE_INT, { .i64 = 700 }, 256, 767, VD },
-+    { "cpu_affinity", "CPU affinity mask of the decoder's CPU threads",
-+      OFFSET(cpu_affinity), AV_OPT_TYPE_INT64, { .i64 = 0x3f }, 1, 0xff, VD },
++    { "resource", "Decoder: -1 the video decoder hardware, else the compute decoder; 1 compute only; 74628 (0x12384) hardware only",
++      OFFSET(resource_opt), AV_OPT_TYPE_INT, { .i64 = -1 }, -1, INT_MAX, VD },
 +    { NULL }
 +};
 +
 +static const AVCodecHWConfigInternal *const vd2_hw_configs[] = {
-+#if CONFIG_VULKAN
-+    &(const AVCodecHWConfigInternal) {
-+        .public = {
-+            .pix_fmt     = AV_PIX_FMT_VULKAN,
-+            .methods     = AV_CODEC_HW_CONFIG_METHOD_HW_DEVICE_CTX,
-+            .device_type = AV_HWDEVICE_TYPE_VULKAN,
-+        },
-+        .hwaccel = NULL,
-+    },
-+#endif
 +    /* system memory output (what mpv lists as videodec2-copy) */
 +    HW_CONFIG_INTERNAL(NV12),
 +    NULL
