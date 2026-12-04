@@ -1,0 +1,214 @@
+From b6459ac4edc46f45739a9ebf908d355f2f98dfd8 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
+Date: Thu, 3 Dec 2026 22:15:48 +0000
+Subject: [PATCH 09/09] ps4: the display at 3840x2160 where the screen is 4K
+
+Mesa's VideoOut mode is 3840x2160 where VideoOut drives a 4K output (a
+PS4 Pro in 4K mode, or a PS5) and takes framebuffers of that size, else
+1920x1080. The display was always 1920x1080 here, so a program that
+sizes its viewport by its window or the display drew a 1080p picture in
+the lower left quarter of a 4K framebuffer.
+
+Ask Mesa at video init, through VK_KHR_display (the first query is what
+makes Mesa decide, once per process), and make the display mode, and
+with it every window, that size. A program that sizes what it draws by
+its window, its drawable or the display then fills the screen at either
+size, at the screen's resolution.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01EVpxQiwVRJ64AajRKY2CsN
+---
+ docs/README-ps4.md            | 10 +++--
+ src/video/ps4/SDL_ps4video.c  | 21 ++++++++--
+ src/video/ps4/SDL_ps4video.h  |  4 +-
+ src/video/ps4/SDL_ps4vulkan.c | 77 +++++++++++++++++++++++++++++++++++
+ src/video/ps4/SDL_ps4vulkan.h |  1 +
+ 5 files changed, 106 insertions(+), 7 deletions(-)
+
+diff --git a/docs/README-ps4.md b/docs/README-ps4.md
+index 163468a..d6239c9 100644
+--- a/docs/README-ps4.md
++++ b/docs/README-ps4.md
+@@ -55,9 +55,13 @@ nor `HOME` is set.
+ 
+ Drivers
+ -------
+-* Video (`ps4`): one display, 1920x1080 at 60 Hz, Mesa's one VideoOut mode.
+-  A window always fills it, whatever size it is created or set to, and the
+-  program gets `SDL_WINDOWEVENT_RESIZED`.
++* Video (`ps4`): one display at 60 Hz, Mesa's one VideoOut mode: 3840x2160
++  where the console drives a 4K screen (a PS4 Pro in 4K mode, or a PS5), else
++  1920x1080. A window always fills it, whatever size it is created or set
++  to, and the program gets `SDL_WINDOWEVENT_RESIZED`: a program that sizes
++  what it draws by its window, its drawable or the display fills the screen
++  at either size. (One that draws at a fixed 1920x1080 can keep the 1080p
++  mode with `VIDEOOUT_RESOLUTION=1080` in the environment, Mesa's setting.)
+   * OpenGL and OpenGL ES: `libEGL.so.1` and `libGLESv2.so.2` are loaded when
+     a program first asks for a GL window. Mesa has no `libGL` there; OpenGL
+     functions come from `eglGetProcAddress()`.
+diff --git a/src/video/ps4/SDL_ps4video.c b/src/video/ps4/SDL_ps4video.c
+index a1bdbcf..eecd5e4 100644
+--- a/src/video/ps4/SDL_ps4video.c
++++ b/src/video/ps4/SDL_ps4video.c
+@@ -42,6 +42,10 @@
+ #include "SDL_ps4remote.h"
+ #include "SDL_ps4vulkan.h"
+ 
++/* The display's size, as Mesa's VideoOut mode is. */
++static int ps4_display_w = PS4_DISPLAY_WIDTH;
++static int ps4_display_h = PS4_DISPLAY_HEIGHT;
++
+ static int PS4_VideoInit(_THIS)
+ {
+     SDL_DisplayMode mode;
+@@ -50,10 +54,21 @@ static int PS4_VideoInit(_THIS)
+        has something on the screen to show instead. */
+     sceSystemServiceHideSplashScreen();
+ 
++    /* Mesa makes its VideoOut mode 3840x2160 where the screen is 4K, so
++       the display, and every window on it, is that size: a program that
++       sizes what it draws by its window or the display fills the screen
++       at either size. */
++#ifdef SDL_VIDEO_VULKAN
++    if (!PS4_Vulkan_GetDisplaySize(&ps4_display_w, &ps4_display_h)) {
++        SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "ps4: display size unknown, assuming %dx%d",
++                     PS4_DISPLAY_WIDTH, PS4_DISPLAY_HEIGHT);
++    }
++#endif
++
+     SDL_zero(mode);
+     mode.format = SDL_PIXELFORMAT_ARGB8888; /* VideoOut's B8G8R8A8 */
+-    mode.w = PS4_DISPLAY_WIDTH;
+-    mode.h = PS4_DISPLAY_HEIGHT;
++    mode.w = ps4_display_w;
++    mode.h = ps4_display_h;
+     mode.refresh_rate = PS4_DISPLAY_REFRESH_RATE;
+ 
+     if (SDL_AddBasicVideoDisplay(&mode) < 0) {
+@@ -96,7 +111,7 @@ static void PS4_FillScreen(SDL_Window *window)
+     window->x = 0;
+     window->y = 0;
+     SDL_SendWindowEvent(window, SDL_WINDOWEVENT_RESIZED,
+-                        PS4_DISPLAY_WIDTH, PS4_DISPLAY_HEIGHT);
++                        ps4_display_w, ps4_display_h);
+ }
+ 
+ static int PS4_CreateWindow(_THIS, SDL_Window *window)
+diff --git a/src/video/ps4/SDL_ps4video.h b/src/video/ps4/SDL_ps4video.h
+index b0c0fdc..3ee8db0 100644
+--- a/src/video/ps4/SDL_ps4video.h
++++ b/src/video/ps4/SDL_ps4video.h
+@@ -30,7 +30,9 @@
+ #endif
+ 
+ /* The display: Mesa's one VideoOut mode, which its EGL platform and its
+-   VK_KHR_display present in, 1920x1080 at 59.94 Hz. */
++   VK_KHR_display present in, at 59.94 Hz: 3840x2160 where VideoOut drives
++   a 4K output (a PS4 Pro in NEO mode, or a PS5), else 1920x1080 (see
++   PS4_VideoInit()). */
+ #define PS4_DISPLAY_WIDTH        1920
+ #define PS4_DISPLAY_HEIGHT       1080
+ #define PS4_DISPLAY_REFRESH_RATE 60
+diff --git a/src/video/ps4/SDL_ps4vulkan.c b/src/video/ps4/SDL_ps4vulkan.c
+index 605829a..3fe25ee 100644
+--- a/src/video/ps4/SDL_ps4vulkan.c
++++ b/src/video/ps4/SDL_ps4vulkan.c
+@@ -130,6 +130,83 @@ SDL_bool PS4_Vulkan_GetInstanceExtensions(_THIS, SDL_Window *window,
+                                                    extensions);
+ }
+ 
++/* The size of Mesa's one VideoOut mode: 3840x2160 where VideoOut drives a
++   4K output and takes framebuffers of that size, else 1920x1080. Mesa
++   decides once per process, at the first VK_KHR_display query, which this
++   is; its EGL platform and every later swapchain go by the same decision.
++   False when Vulkan cannot say. */
++SDL_bool PS4_Vulkan_GetDisplaySize(int *w, int *h)
++{
++    static const char *const extensions[] = {
++        VK_KHR_SURFACE_EXTENSION_NAME,
++        VK_KHR_DISPLAY_EXTENSION_NAME
++    };
++    const char *path = SDL_getenv("SDL_VULKAN_LIBRARY");
++    PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
++    PFN_vkCreateInstance vkCreateInstance;
++    PFN_vkDestroyInstance vkDestroyInstance = NULL;
++    PFN_vkEnumeratePhysicalDevices vkEnumeratePhysicalDevices;
++    PFN_vkGetPhysicalDeviceDisplayPropertiesKHR vkGetPhysicalDeviceDisplayPropertiesKHR;
++    VkApplicationInfo app_info;
++    VkInstanceCreateInfo create_info;
++    VkInstance instance = VK_NULL_HANDLE;
++    VkPhysicalDevice physical_device;
++    VkDisplayPropertiesKHR display;
++    uint32_t count;
++    SDL_bool found = SDL_FALSE;
++    void *library;
++
++    /* Never unloaded: see PS4_Vulkan_UnloadLibrary(). */
++    library = SDL_LoadObject(path ? path : PS4_VULKAN_LIBRARY);
++    if (!library) {
++        return SDL_FALSE;
++    }
++    vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_LoadFunction(library, "vkGetInstanceProcAddr");
++    if (!vkGetInstanceProcAddr) {
++        return SDL_FALSE;
++    }
++    vkCreateInstance = (PFN_vkCreateInstance)vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance");
++    if (!vkCreateInstance) {
++        return SDL_FALSE;
++    }
++
++    SDL_zero(app_info);
++    app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
++    app_info.pEngineName = "SDL";
++    app_info.apiVersion = VK_API_VERSION_1_0;
++    SDL_zero(create_info);
++    create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
++    create_info.pApplicationInfo = &app_info;
++    create_info.enabledExtensionCount = SDL_arraysize(extensions);
++    create_info.ppEnabledExtensionNames = extensions;
++    if (vkCreateInstance(&create_info, NULL, &instance) != VK_SUCCESS) {
++        return SDL_FALSE;
++    }
++
++    vkDestroyInstance = (PFN_vkDestroyInstance)vkGetInstanceProcAddr(instance, "vkDestroyInstance");
++    vkEnumeratePhysicalDevices = (PFN_vkEnumeratePhysicalDevices)
++        vkGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices");
++    vkGetPhysicalDeviceDisplayPropertiesKHR = (PFN_vkGetPhysicalDeviceDisplayPropertiesKHR)
++        vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceDisplayPropertiesKHR");
++    if (vkDestroyInstance && vkEnumeratePhysicalDevices && vkGetPhysicalDeviceDisplayPropertiesKHR) {
++        count = 1;
++        if (vkEnumeratePhysicalDevices(instance, &count, &physical_device) >= 0 && count == 1) {
++            count = 1;
++            if (vkGetPhysicalDeviceDisplayPropertiesKHR(physical_device, &count, &display) >= 0 &&
++                count == 1 && display.physicalResolution.width > 0 &&
++                display.physicalResolution.height > 0) {
++                *w = (int)display.physicalResolution.width;
++                *h = (int)display.physicalResolution.height;
++                found = SDL_TRUE;
++            }
++        }
++    }
++    if (vkDestroyInstance) {
++        vkDestroyInstance(instance, NULL);
++    }
++    return found;
++}
++
+ SDL_bool PS4_Vulkan_CreateSurface(_THIS, SDL_Window *window,
+                                   VkInstance instance, VkSurfaceKHR *surface)
+ {
+diff --git a/src/video/ps4/SDL_ps4vulkan.h b/src/video/ps4/SDL_ps4vulkan.h
+index efce3a1..193d8fc 100644
+--- a/src/video/ps4/SDL_ps4vulkan.h
++++ b/src/video/ps4/SDL_ps4vulkan.h
+@@ -32,6 +32,7 @@ extern int PS4_Vulkan_LoadLibrary(_THIS, const char *path);
+ extern void PS4_Vulkan_UnloadLibrary(_THIS);
+ extern SDL_bool PS4_Vulkan_GetInstanceExtensions(_THIS, SDL_Window *window,
+                                                  unsigned *count, const char **names);
++extern SDL_bool PS4_Vulkan_GetDisplaySize(int *w, int *h);
+ extern SDL_bool PS4_Vulkan_CreateSurface(_THIS, SDL_Window *window,
+                                          VkInstance instance, VkSurfaceKHR *surface);
+ 
+-- 
+2.43.0
+
