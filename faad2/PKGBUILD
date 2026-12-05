@@ -1,12 +1,12 @@
 pkgname=ps4-homebrew-faad2
-pkgver=2.11.1
+pkgver=2.11.4
 pkgrel=1
 pkgdesc="Freeware Advanced Audio (AAC) Decoder"
 arch=('any')
 url="https://github.com/knik0/faad2"
 license=('GPL-2.0-or-later')
 source=("$url/archive/$pkgver.tar.gz")
-sha256sums=('72dbc0494de9ee38d240f670eccf2b10ef715fd0508c305532ca3def3225bb06')
+sha256sums=('ee479ccbae4a8387ab696e6f21a481bd83fe3881471cafa81b4ae59d7d3aed43')
 options=(!strip !libtool staticlibs)
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')

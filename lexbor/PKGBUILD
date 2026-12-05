@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-lexbor
-pkgver=3.0.0
+pkgver=3.0.1
 pkgrel=1
 pkgdesc='A set of fast, standards-compliant tools for working with modern web technologies'
 arch=('any')
@@ -7,7 +7,7 @@ url='https://lexbor.com'
 license=('Apache-2.0')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/lexbor/lexbor/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('eafaa79ef9871f0bbb1978eda8677d184f7ecdcaa203d7cd25b3f86e32c014c2')
+sha256sums=('08ce3d18efdd09b8b3488779b97509f83cc181e09a5a4cd8162ac08d77266600')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-libcxx')
 

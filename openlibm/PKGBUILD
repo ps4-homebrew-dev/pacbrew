@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-openlibm
-pkgver=0.8.6
+pkgver=0.8.8
 pkgrel=1
 pkgdesc='Standalone implementation of C mathematical functions'
 arch=('any')
@@ -7,7 +7,7 @@ url='https://openlibm.org/'
 license=('MIT')
 options=(!strip staticlibs)
 source=("https://github.com/JuliaMath/openlibm/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('347998968cfeb2f9b91de6a8e85d2ba92dec0915d53500a4bc483e056f85b94c')
+sha256sums=('721bab18ff37160fd9e903eb211ff26fdee38c3d0041d556b07d76089c435d17')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
 

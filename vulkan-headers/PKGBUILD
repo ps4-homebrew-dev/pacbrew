@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-vulkan-headers
-pkgver=1.4.354
+pkgver=1.4.369
 pkgrel=1
 pkgdesc='Vulkan header files and API registry'
 arch=('any')
@@ -7,7 +7,7 @@ url='https://github.com/KhronosGroup/Vulkan-Headers'
 license=('Apache-2.0 OR MIT')
 options=(!strip libtool staticlibs)
 source=("https://github.com/KhronosGroup/Vulkan-Headers/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('4ca3606e57728febf8aef097c9d7ba6c52385955bb4a6dc06fcf9fc3d76541de')
+sha256sums=('a63c6efc6f611e46aa83d65947398d548a718d3a32075e7b2238a930b3a42ced')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
 
