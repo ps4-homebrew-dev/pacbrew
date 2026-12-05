@@ -1,12 +1,12 @@
 pkgname=ps4-homebrew-fast_float
-pkgver=6.1.6
+pkgver=9.0.0
 pkgrel=1
 pkgdesc='Fast and exact implementation of the C++ from_chars functions for float and double types'
 arch=('any')
 url="https://github.com/fastfloat/fast_float"
 license=('Apache-2.0 OR BSL-1.0 OR MIT')
 source=("$url/archive/v$pkgver.tar.gz")
-sha256sums=('4458aae4b0eb55717968edda42987cabf5f7fc737aee8fede87a70035dba9ab0')
+sha256sums=('cfba46a91942ccf9261a442f3e07b7b3e08f59cf50cbcaeff2c442732f2441d7')
 options=(!strip !libtool staticlibs)
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-libcxx')

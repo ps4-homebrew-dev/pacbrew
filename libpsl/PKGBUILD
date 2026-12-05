@@ -1,12 +1,12 @@
 pkgname=ps4-homebrew-libpsl
-pkgver=0.21.5
+pkgver=0.23.3
 pkgrel=1
 pkgdesc='Public Suffix List library'
 url='https://github.com/rockdaboot/libpsl'
 arch=('any')
 license=('MIT')
 source=("https://github.com/rockdaboot/libpsl/releases/download/${pkgver}/libpsl-${pkgver}.tar.gz")
-sha256sums=('1dcc9ceae8b128f3c0b3f654decd0e1e891afc6ff81098f227ef260449dae208')
+sha256sums=('93941f85a1e7bd593fa94f299233cb5dfc91cd144fd9a78a6ceb75001c5b03be')
 options=(!strip !libtool staticlibs)
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')

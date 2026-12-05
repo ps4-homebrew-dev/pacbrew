@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-libnfs
-pkgver=5.0.3
+pkgver=8.1.0
 pkgrel=1
 pkgdesc="client library for accessing NFS shares"
 url="https://github.com/sahlberg/libnfs"
@@ -7,7 +7,7 @@ arch=('any')
 license=('GPL')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/sahlberg/libnfs/archive/libnfs-$pkgver.tar.gz")
-sha256sums=('d945cb4f4c8f82ee1f3640893a168810f794a28e1010bb007ec5add345e9df3e')
+sha256sums=('7a8c39bed7678b84ac0ab4607b64b5ce44e14c1bbe463cc072314ff4e75754ae')
 makedepends=('ps4-homebrew-sdk')
 groups=('ps4-homebrew-dev')
 

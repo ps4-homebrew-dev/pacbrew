@@ -1,12 +1,12 @@
 pkgname=ps4-homebrew-luajit
-pkgver=2.1.1748459687
+pkgver=2.1.1795877850
 pkgrel=1
 pkgdesc='Just-in-time compiler and drop-in replacement for Lua 5.1'
 arch=('any')
 url='https://luajit.org/'
 license=('MIT')
 options=(!strip !libtool staticlibs)
-source=("git+https://github.com/LuaJIT/LuaJIT.git#commit=f9140a622a0c44a99efb391cc1c2358bc8098ab7")
+source=("git+https://github.com/LuaJIT/LuaJIT.git#commit=b82d612fe6d4d9901e63cb9fb9d7ddd201b03180")
 sha256sums=('SKIP')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-openlibm' 'ps4-homebrew-libcxx')
