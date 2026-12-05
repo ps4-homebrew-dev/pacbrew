@@ -1,13 +1,13 @@
 pkgname=ps4-homebrew-libsodium
-pkgver=1.0.19
+pkgver=1.0.22
 pkgrel=1
 pkgdesc='A modern, portable, easy to use crypto library'
 arch=('any')
 url='https://libsodium.org'
 license=('custom:ISC')
 options=(!strip !libtool staticlibs)
-source=("https://download.libsodium.org/libsodium/releases/libsodium-$pkgver.tar.gz")
-sha256sums=('018d79fe0a045cca07331d37bd0cb57b2e838c51bc48fd837a1472e50068bbea')
+source=("https://github.com/jedisct1/libsodium/releases/download/${pkgver}-RELEASE/libsodium-${pkgver}.tar.gz")
+sha256sums=('adbdd8f16149e81ac6078a03aca6fc03b592b89ef7b5ed83841c086191be3349')
 makedepends=('ps4-homebrew-sdk')
 groups=('ps4-homebrew-dev')
 
@@ -19,7 +19,7 @@ prepare() {
 
 build() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd libsodium-stable
+    cd libsodium-$pkgver
 
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared
@@ -29,7 +29,7 @@ build() {
 
 package() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd libsodium-stable
+    cd libsodium-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
     make install

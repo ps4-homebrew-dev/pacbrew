@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-openssl
-pkgver=3.5.2
+pkgver=3.5.10
 pkgrel=1
 pkgdesc='The Open Source toolkit for Secure Sockets Layer and Transport Layer Security'
 url='https://www.openssl.org'
@@ -7,7 +7,7 @@ license=('Apache-2.0')
 arch=('any')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/openssl/openssl/releases/download/openssl-${pkgver}/openssl-${pkgver}.tar.gz")
-sha256sums=('c53a47e5e441c930c3928cf7bf6fb00e5d129b630e0aa873b08258656e7345ec')
+sha256sums=('809c73022dfbda5dc7c6c6908cb838d59cbbace61c02f4e6b5cbf0b3c456ca03')
 
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')

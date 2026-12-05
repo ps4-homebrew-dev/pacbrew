@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-expat
-pkgver=2.6.2
+pkgver=2.11.0
 pkgrel=1
 pkgdesc="An XML parser library"
 arch=('any')
@@ -7,7 +7,7 @@ url="https://libexpat.github.io"
 license=('MIT')
 options=(!strip !libtool staticlibs)
 source=(https://github.com/libexpat/libexpat/releases/download/R_${pkgver//./_}/expat-$pkgver.tar.bz2)
-sha256sums=('9c7c1b5dcbc3c237c500a8fb1493e14d9582146dd9b42aa8d3ffb856a3b927e0')
+sha256sums=('e4fad0deffe151dbb4ba23226211a4c607765bebfbe02772db3644a928482777')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
 

@@ -1,13 +1,13 @@
 pkgname=ps4-homebrew-libzip
-pkgver=1.11.2
+pkgver=1.12.1
 pkgrel=1
 pkgdesc="C library for reading, creating, and modifying zip archives"
 url="https://libzip.org"
 license=('BSD')
 arch=('any')
 options=(!strip !libtool staticlibs)
-source=("${url}/download/libzip-${pkgver}.tar.xz")
-sha256sums=('5d471308cef4c4752bbcf973d9cd37ba4cb53739116c30349d4764ba1410dfc1')
+source=("https://github.com/nih-at/libzip/releases/download/v${pkgver}/libzip-${pkgver}.tar.xz")
+sha256sums=('c40062022a1963c80573d48f6070792297cecd7c6bffe3aefcac0d8b9bee8913')
 
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')

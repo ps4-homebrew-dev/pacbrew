@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-sdl2_image
-pkgver=2.8.2
+pkgver=2.8.12
 pkgrel=1
 pkgdesc='SDL2 image loading library.'
 arch=('any')
@@ -7,7 +7,7 @@ url='https://libsdl.org/projects/SDL_image'
 license=('zlib')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/libsdl-org/SDL_image/releases/download/release-${pkgver}/SDL2_image-${pkgver}.tar.gz")
-sha256sums=('8f486bbfbcf8464dd58c9e5d93394ab0255ce68b51c5a966a918244820a76ddc')
+sha256sums=('393f5efb50536ec13ca4f4affb69cc9966d3c3f969e6c5e701faddf9f9785381')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-openlibm')
 depends=('ps4-homebrew-sdl2'

@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-libjpeg-turbo
-pkgver=3.0.2
+pkgver=3.2.1
 pkgrel=1
 pkgdesc='libjpeg derivative with accelerated baseline JPEG compression and decompression'
 arch=('any')
@@ -7,7 +7,7 @@ url='https://github.com/libjpeg-turbo'
 license=('IJG')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/libjpeg-turbo/libjpeg-turbo/releases/download/${pkgver}/libjpeg-turbo-${pkgver}.tar.gz")
-sha256sums=('c2ce515a78d91b09023773ef2770d6b0df77d674e144de80d63e0389b3a15ca6')
+sha256sums=('c27ad72a68da151177929aa969ae773a2da5ac2af9ce946079314fdac8cece7f')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-openlibm')
 groups=('ps4-homebrew-dev')
 

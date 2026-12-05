@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-harfbuzz
-pkgver=9.0.0
+pkgver=15.2.0
 pkgrel=1
 arch=('any')
 pkgdesc="OpenType text shaping engine"
@@ -7,7 +7,7 @@ url="https://harfbuzz.github.io/"
 license=('MIT')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/harfbuzz/harfbuzz/releases/download/$pkgver/harfbuzz-$pkgver.tar.xz")
-sha256sums=('a41b272ceeb920c57263ec851604542d9ec85ee3030506d94662067c7b6ab89e')
+sha256sums=('e2ec49090744383cdbe7df808c1cedaafba06a97be8dc4211fe546ba585f12cb')
 groups=('ps4-homebrew-dev')
 depends=('ps4-homebrew-freetype')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-libcxx')

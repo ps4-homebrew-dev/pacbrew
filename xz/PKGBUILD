@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-xz
-pkgver=5.4.6
+pkgver=5.8.5
 pkgrel=1
 pkgdesc='Library and command line tools for XZ and LZMA compressed files'
 arch=('any')
@@ -7,7 +7,7 @@ url='https://github.com/tukaani-project/xz'
 license=('GPL' 'LGPL' 'custom')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/tukaani-project/xz/releases/download/v${pkgver}/xz-${pkgver}.tar.xz")
-sha256sums=('b92d4e3a438affcf13362a1305cd9d94ed47ddda22e456a42791e630a5644f5c')
+sha256sums=('753b33d20371fc0765e202763ef7771000b255fcb0b73951cf8c2baa86be47d2')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
 
