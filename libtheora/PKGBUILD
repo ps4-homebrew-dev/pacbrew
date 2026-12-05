@@ -1,12 +1,12 @@
 pkgname=ps4-homebrew-libtheora
-pkgver=1.1.1
+pkgver=1.2.0
 pkgrel=1
 pkgdesc='Standard encoder and decoder library for the Theora video compression format'
 arch=('any')
 url='https://www.theora.org/'
 license=('BSD-3-Clause')
-source=("https://downloads.xiph.org/releases/theora/libtheora-$pkgver.tar.bz2")
-sha256sums=('b6ae1ee2fa3d42ac489287d3ec34c5885730b1296f0801ae577a35193d3affbc')
+source=("libtheora-$pkgver.tar.gz::https://github.com/xiph/theora/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('e0c35771b425c32a052ffb358a2aed14219340ab850b48dc85b01939c0513a31')
 options=(!strip !libtool staticlibs)
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
@@ -18,16 +18,16 @@ prepare() {
     fi
 
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd libtheora-$pkgver
+    cd theora-$pkgver
 
-    rm config.guess
+    rm -f config.guess
     autoreconf -vi -I m4
 }
 
 
 build() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd libtheora-$pkgver
+    cd theora-$pkgver
 
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared \
@@ -38,7 +38,7 @@ build() {
 
 package() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd libtheora-$pkgver
+    cd theora-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
     make install
