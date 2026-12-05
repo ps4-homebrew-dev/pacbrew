@@ -1,13 +1,13 @@
 pkgname=ps4-homebrew-libpng
-pkgver=1.6.43
+pkgver=1.6.59
 pkgrel=1
 pkgdesc='PNG format graphic files library'
 arch=('any')
 url='http://www.libpng.org'
 license=('custom')
 options=(!strip !libtool staticlibs)
-source=("https://download.sourceforge.net/libpng/libpng-$pkgver.tar.xz")
-sha256sums=('6a5ca0652392a2d7c9db2ae5b40210843c0bbc081cbd410825ab00cc59f14a6c')
+source=("libpng-$pkgver.tar.gz::https://github.com/pnggroup/libpng/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('2540302a1844ad2b2b501977abecfa850f265f97b78f065a712ab4074a89f5b5')
 makedepends=('ps4-homebrew-sdk')
 depends=('ps4-homebrew-zlib')
 groups=('ps4-homebrew-dev')

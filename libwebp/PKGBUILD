@@ -1,13 +1,13 @@
 pkgname=ps4-homebrew-libwebp
-pkgver=1.4.0
+pkgver=1.6.0
 pkgrel=1
 pkgdesc='WebP is a modern image format that provides superior lossless and lossy compression for images on the web.'
 arch=('any')
 url='https://developers.google.com/speed/webp/'
 license=('BSD')
 options=(!strip !libtool staticlibs)
-source=("https://storage.googleapis.com/downloads.webmproject.org/releases/webp/libwebp-$pkgver.tar.gz")
-sha256sums=('61f873ec69e3be1b99535634340d5bde750b2e4447caa1db9f61be3fd49ab1e5')
+source=("libwebp-$pkgver.tar.gz::https://github.com/webmproject/libwebp/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('93a852c2b3efafee3723efd4636de855b46f9fe1efddd607e1f42f60fc8f2136')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-openlibm')
 depends=('ps4-homebrew-zlib')
 groups=('ps4-homebrew-dev')
@@ -16,6 +16,9 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+
+    cd libwebp-$pkgver
+    ./autogen.sh
 }
 
 build() {
