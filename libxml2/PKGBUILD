@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-libxml2
-pkgver=2.13.5
+pkgver=2.15.4
 pkgrel=1
 pkgdesc="XML C parser and toolkit"
 url="https://github.com/GNOME/libxml2"
@@ -7,7 +7,7 @@ arch=('any')
 license=('MIT')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/GNOME/libxml2/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('87d681718760ba42e749a61482d71b34d1d566843e9ade39a73fea92caf8293b')
+sha256sums=('bb01bd9ac9a7403f9706816fd6d3e7888041d32b0211075feb20e755d2a9f29d')
 groups=('ps4-homebrew-dev')
 depends=('ps4-homebrew-xz' 'ps4-homebrew-zlib')
 makedepends=('ps4-homebrew-sdk')
