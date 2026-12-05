@@ -89,10 +89,10 @@ index 695214f..84358eb 100644
  extern const FFCodec ff_libkvazaar_encoder;
 diff --git a/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
 new file mode 100644
-index 0000000..bd16203
+index 0000000..1f0f3c3
 --- /dev/null
 +++ b/libavcodec/videodec2dec.c
-@@ -0,0 +1,2088 @@
+@@ -0,0 +1,2156 @@
 +/*
 + * PlayStation 4/5 hardware video decoder (libSceVideodec2)
 + *
@@ -454,6 +454,17 @@ index 0000000..bd16203
 +    int64_t pts[VD2_MAX_PTS];
 +    int     nb_pts;
 +
++    /* H.264 field pictures (PAFF): the two fields of a frame are two access
++     * units, each with its timestamp, but one picture comes out. Only the
++     * first field's timestamp is kept, or the list runs ever further ahead
++     * of the pictures and they get ever older timestamps. */
++    int      h264_frame_mbs_only;   /* of the active SPS */
++    int      h264_log2_max_frame_num;
++    int      field_open;            /* the last access unit was a first field */
++    unsigned field_frame_num;       /* ... with this frame_num */
++    int      field_bottom;          /* ... and this parity */
++    int      paff_logged;
++
 +    /* stream parsing */
 +    H2645Packet    h2645;
 +    H264ParamSets  h264_ps;
@@ -612,6 +623,7 @@ index 0000000..bd16203
 +{
 +    memset(s->frame_busy, 0, sizeof(s->frame_busy));
 +    s->nb_pts         = 0;
++    s->field_open     = 0;
 +    s->need_extradata = 1;
 +    s->wait_keyframe  = 1;
 +    s->skip_rasl      = 1;
@@ -1009,6 +1021,8 @@ index 0000000..bd16203
 +    dpb = av_clip(FFMAX(dpb, sps->ref_frame_count), 1, 16);
 +
 +    p->interlaced = !sps->frame_mbs_only_flag;
++    s->h264_frame_mbs_only     = sps->frame_mbs_only_flag;
++    s->h264_log2_max_frame_num = sps->log2_max_frame_num;
 +    p->ten_bit    = 0;
 +    p->level      = sps->level_idc;
 +    p->uhd        = sps->mb_width * 16 > 1920 || sps->mb_height * 16 > 1088;
@@ -1782,15 +1796,54 @@ index 0000000..bd16203
 +    return ret;
 +}
 +
-+/* Inspect an access unit: does it carry parameter sets, can decoding start
-+ * here, is it a RASL picture (HEVC, undecodable after a resync). */
-+static void vd2_scan_au(AVCodecContext *avctx, const uint8_t *data, int size,
-+                        int *has_sps, int *is_start, int *is_rasl, int *has_vcl)
++/* Whether an H.264 slice is of a field picture: 0 a frame, 1 the top field,
++ * 2 the bottom one; and its frame_num. From the slice header's start:
++ * first_mb_in_slice, slice_type, pic_parameter_set_id, frame_num,
++ * field_pic_flag, bottom_field_flag (4:2:0, so no colour_plane_id). */
++static int vd2_h264_field(const VD2Context *s, const VD2Nal *nal, unsigned *frame_num)
 +{
++    uint8_t rbsp[24];
++    int n = 0, zeros = 0, bit = 0, field = 0;
++
++    *frame_num = 0;
++    if (s->h264_frame_mbs_only || !s->h264_log2_max_frame_num || nal->size < 2)
++        return 0;
++    /* unescaped: 00 00 03 is 00 00 */
++    for (int i = 1; i < nal->size && n < (int)sizeof(rbsp); i++) {
++        if (zeros >= 2 && nal->data[i] == 3) {
++            zeros = 0;
++            continue;
++        }
++        zeros = nal->data[i] ? 0 : zeros + 1;
++        rbsp[n++] = nal->data[i];
++    }
++    vd2_ue(rbsp, n, &bit);  /* first_mb_in_slice */
++    vd2_ue(rbsp, n, &bit);  /* slice_type */
++    vd2_ue(rbsp, n, &bit);  /* pic_parameter_set_id */
++    for (int i = 0; i < s->h264_log2_max_frame_num && bit < n * 8; i++, bit++)
++        *frame_num = (*frame_num << 1) | ((rbsp[bit >> 3] >> (7 - (bit & 7))) & 1);
++    if (bit + 2 > n * 8)
++        return 0;
++    if ((rbsp[bit >> 3] >> (7 - (bit & 7))) & 1) {  /* field_pic_flag */
++        bit++;
++        field = 1 + ((rbsp[bit >> 3] >> (7 - (bit & 7))) & 1);
++    }
++    return field;
++}
++
++/* Inspect an access unit: does it carry parameter sets, can decoding start
++ * here, is it a RASL picture (HEVC, undecodable after a resync), is it a
++ * field (H.264, see vd2_h264_field). */
++static void vd2_scan_au(AVCodecContext *avctx, const uint8_t *data, int size,
++                        int *has_sps, int *is_start, int *is_rasl, int *has_vcl,
++                        int *field, unsigned *frame_num)
++{
++    VD2Context *s = avctx->priv_data;
 +    const uint8_t *pos = NULL;
 +    VD2Nal nal;
 +
-+    *has_sps = *is_start = *is_rasl = *has_vcl = 0;
++    *has_sps = *is_start = *is_rasl = *has_vcl = *field = 0;
++    *frame_num = 0;
 +    while (vd2_next_nal(data, size, &pos, &nal)) {
 +        int type = vd2_nal_type(avctx, &nal);
 +        if (type == (avctx->codec_id == AV_CODEC_ID_H264 ? 7 : HEVC_NAL_SPS))
@@ -1801,6 +1854,8 @@ index 0000000..bd16203
 +            *is_start = vd2_nal_is_start(avctx, &nal, type);
 +            *is_rasl  = avctx->codec_id == AV_CODEC_ID_HEVC &&
 +                        (type == HEVC_NAL_RASL_N || type == HEVC_NAL_RASL_R);
++            if (avctx->codec_id == AV_CODEC_ID_H264)
++                *field = vd2_h264_field(s, &nal, frame_num);
 +            return;
 +        }
 +    }
@@ -2025,7 +2080,8 @@ index 0000000..bd16203
 +        return AVERROR_EXTERNAL;
 +
 +    while (1) {
-+        int has_sps, is_start, is_rasl, has_vcl, prepend, replayed;
++        int has_sps, is_start, is_rasl, has_vcl, prepend, replayed, field, second_field;
++        unsigned frame_num;
 +
 +        av_packet_unref(pkt);
 +        ret = vd2_get_packet(avctx, pkt, &replayed);
@@ -2036,7 +2092,8 @@ index 0000000..bd16203
 +        if (!pkt->size)
 +            continue;
 +
-+        vd2_scan_au(avctx, pkt->data, pkt->size, &has_sps, &is_start, &is_rasl, &has_vcl);
++        vd2_scan_au(avctx, pkt->data, pkt->size, &has_sps, &is_start, &is_rasl, &has_vcl,
++                    &field, &frame_num);
 +        if (!replayed)
 +            vd2_gop_add(s, pkt, is_start);
 +        if (!has_vcl)
@@ -2087,7 +2144,18 @@ index 0000000..bd16203
 +                      vd2_is_annexb(avctx->extradata, avctx->extradata_size);
 +        }
 +
-+        vd2_push_pts(s, pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts);
++        /* the second field of a pair: its frame has the first's timestamp */
++        second_field = field && s->field_open && s->field_frame_num == frame_num &&
++                       s->field_bottom != (field == 2);
++        s->field_open      = field && !second_field;
++        s->field_frame_num = frame_num;
++        s->field_bottom    = field == 2;
++        if (second_field && !s->paff_logged) {
++            av_log(avctx, AV_LOG_VERBOSE, "field pictures: one timestamp per field pair\n");
++            s->paff_logged = 1;
++        }
++        if (!second_field)
++            vd2_push_pts(s, pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts);
 +
 +        ret = vd2_submit(avctx, pkt->data, pkt->size, prepend, frame);
 +        av_packet_unref(pkt);
