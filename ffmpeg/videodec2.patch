@@ -89,10 +89,10 @@ index 695214f..84358eb 100644
  extern const FFCodec ff_libkvazaar_encoder;
 diff --git a/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
 new file mode 100644
-index 0000000..1f0f3c3
+index 0000000..18896aa
 --- /dev/null
 +++ b/libavcodec/videodec2dec.c
-@@ -0,0 +1,2156 @@
+@@ -0,0 +1,2242 @@
 +/*
 + * PlayStation 4/5 hardware video decoder (libSceVideodec2)
 + *
@@ -272,6 +272,22 @@ index 0000000..1f0f3c3
 +static_assert(sizeof(SceVideodec2InputData)         == 0x30, "input size");
 +static_assert(sizeof(SceVideodec2FrameBuffer)       == 0x20, "frame size");
 +static_assert(sizeof(SceVideodec2OutputInfo)        == 0x38, "output size");
++/* The start of SceVideodec2AvcPictureInfo (0x78 bytes) and
++ * SceVideodec2HevcPictureInfo (0xb8), as sceVideodec2GetPictureInfo fills
++ * them: what the decoder was given with the picture's access unit. */
++typedef struct VD2PictureInfo {
++    uint64_t this_size;
++    uint8_t  is_valid;
++    uint8_t  reserved[7];
++    uint64_t pts_data;
++    uint64_t dts_data;
++    uint64_t attached_data;
++    uint8_t  rest[0xb8 - 0x28];
++} VD2PictureInfo;
++static_assert(offsetof(VD2PictureInfo, pts_data) == 0x10, "picture info pts");
++static_assert(sizeof(VD2PictureInfo) == 0xb8, "picture info size");
++#define VD2_AVC_PICTURE_INFO_SIZE  0x78
++#define VD2_HEVC_PICTURE_INFO_SIZE 0xb8
 +
 +#define SCE_SYSMODULE_VIDEODEC2   0x00cf
 +#define SCE_VIDEODEC2_CODEC_AVC   1
@@ -318,6 +334,8 @@ index 0000000..1f0f3c3
 +    int (*Flush)(void *, SceVideodec2FrameBuffer *, SceVideodec2OutputInfo *);
 +    int (*Reset)(void *);
 +    int (*MapDirectMemory)(void *, const SceVideodec2DirectMemoryInfo *);
++    /* the first (and, for a field pair, second) picture's info; optional */
++    int (*GetPictureInfo)(const SceVideodec2OutputInfo *, void *, void *);
 +} VD2Api;
 +
 +static VD2Api   vd2_api;
@@ -374,6 +392,8 @@ index 0000000..1f0f3c3
 +#undef LOAD_SYM
 +    /* needed by the hardware decoder only */
 +    *(void **)&vd2_api.MapDirectMemory = dlsym(handle, "sceVideodec2MapDirectMemory");
++    /* each picture's timestamp; without it they are matched by count */
++    *(void **)&vd2_api.GetPictureInfo = dlsym(handle, "sceVideodec2GetPictureInfo");
 +
 +    vd2_api_status = 0;
 +}
@@ -464,6 +484,13 @@ index 0000000..1f0f3c3
 +    unsigned field_frame_num;       /* ... with this frame_num */
 +    int      field_bottom;          /* ... and this parity */
 +    int      paff_logged;
++
++    /* the pts given with the access unit being submitted, which the decoder
++     * hands back with its picture (sceVideodec2GetPictureInfo) */
++    int64_t  submit_pts;
++    /* those trusted: 1 once one matched a pts sent, 0 once they did not */
++    int      picinfo_ok;
++    int      picinfo_misses;
 +
 +    /* stream parsing */
 +    H2645Packet    h2645;
@@ -1250,6 +1277,8 @@ index 0000000..1f0f3c3
 +static av_cold int vd2_init(AVCodecContext *avctx)
 +{
 +    VD2Context *s = avctx->priv_data;
++
++    s->picinfo_ok = -1; /* not known yet */
 +    SceVideodec2ComputeMemoryInfo cmem = { .this_size = sizeof(cmem) };
 +    SceVideodec2ComputeConfigInfo ccfg = { .this_size = sizeof(ccfg) };
 +    const int h264 = avctx->codec_id == AV_CODEC_ID_H264;
@@ -1419,6 +1448,62 @@ index 0000000..1f0f3c3
 +    s->nb_pts++;
 +}
 +
++static int64_t vd2_pop_pts(VD2Context *s);
++
++/* Takes 'pts' out of the list if it is there, with every earlier one:
++ * pictures come out in presentation order, so those are of pictures out
++ * already or never to come (dropped by the decoder, second fields). */
++static int vd2_take_pts(VD2Context *s, int64_t pts)
++{
++    for (int i = 0; i < s->nb_pts; i++) {
++        if (s->pts[i] == pts) {
++            memmove(s->pts, s->pts + i + 1, (s->nb_pts - i - 1) * sizeof(*s->pts));
++            s->nb_pts -= i + 1;
++            return 1;
++        }
++        if (s->pts[i] > pts)
++            break;
++    }
++    return 0;
++}
++
++/* A picture's timestamp: what the decoder gives back with it, else the
++ * smallest outstanding one (the list stays right as long as every access
++ * unit makes one picture, see field_open). */
++static int64_t vd2_picture_pts(AVCodecContext *avctx, VD2Context *s,
++                               const SceVideodec2OutputInfo *out)
++{
++    VD2PictureInfo first = { 0 }, second = { 0 };
++    int64_t pts;
++
++    if (!vd2_api.GetPictureInfo || !s->picinfo_ok || !out->picture_count)
++        return vd2_pop_pts(s);
++
++    first.this_size = second.this_size = avctx->codec_id == AV_CODEC_ID_H264
++        ? VD2_AVC_PICTURE_INFO_SIZE : VD2_HEVC_PICTURE_INFO_SIZE;
++    if (vd2_api.GetPictureInfo(out, &first, out->picture_count > 1 ? &second : NULL) < 0 ||
++        !first.is_valid)
++        return vd2_pop_pts(s);
++
++    pts = (int64_t)first.pts_data;
++    if (pts == AV_NOPTS_VALUE)
++        return pts; /* its access unit had none */
++    if (vd2_take_pts(s, pts)) {
++        if (s->picinfo_ok < 0)
++            av_log(avctx, AV_LOG_VERBOSE, "timestamps from the decoder's picture info\n");
++        s->picinfo_ok = 1;
++        return pts;
++    }
++    /* not one that was sent: unless that has worked before, a layout this
++     * code does not know; counting it is */
++    if (s->picinfo_ok < 0 && ++s->picinfo_misses >= 8) {
++        av_log(avctx, AV_LOG_WARNING,
++               "the decoder's picture info has no timestamps sent; matching by count\n");
++        s->picinfo_ok = 0;
++    }
++    return vd2_pop_pts(s);
++}
++
 +static int64_t vd2_pop_pts(VD2Context *s)
 +{
 +    int64_t pts;
@@ -1529,7 +1614,7 @@ index 0000000..1f0f3c3
 +        goto done;
 +    vd2_copy_sw(avctx, frame, luma, chroma, pitch, w, h);
 +
-+    frame->pts      = vd2_pop_pts(s);
++    frame->pts      = vd2_picture_pts(avctx, s, out);
 +    if (frame->pts != AV_NOPTS_VALUE)
 +        s->last_pts = frame->pts;
 +    frame->pkt_dts  = AV_NOPTS_VALUE;
@@ -1730,7 +1815,7 @@ index 0000000..1f0f3c3
 +
 +    in.au_data  = vd2_input_addr(s);
 +    in.au_size  = au_size;
-+    in.pts_data = 0;
++    in.pts_data = (uint64_t)s->submit_pts;
 +    in.dts_data = UINT64_MAX;
 +
 +    fb.frame_buffer      = vd2_frame_addr(s, idx);
@@ -2154,8 +2239,9 @@ index 0000000..1f0f3c3
 +            av_log(avctx, AV_LOG_VERBOSE, "field pictures: one timestamp per field pair\n");
 +            s->paff_logged = 1;
 +        }
++        s->submit_pts = pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts;
 +        if (!second_field)
-+            vd2_push_pts(s, pkt->pts != AV_NOPTS_VALUE ? pkt->pts : pkt->dts);
++            vd2_push_pts(s, s->submit_pts);
 +
 +        ret = vd2_submit(avctx, pkt->data, pkt->size, prepend, frame);
 +        av_packet_unref(pkt);
