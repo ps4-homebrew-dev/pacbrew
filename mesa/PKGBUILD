@@ -1,6 +1,6 @@
 pkgname=ps4-homebrew-mesa
-pkgver=26.2.8
-pkgrel=1
+pkgver=26.2.0
+pkgrel=16
 pkgdesc="Open-source Vulkan and OpenGL drivers for the PS4 (RADV, VK_KHR_display on VideoOut; zink, EGL, OpenGL and OpenGL ES on it)"
 url="https://www.mesa3d.org/"
 arch=('any')
@@ -27,13 +27,13 @@ source=("https://mesa.freedesktop.org/archive/mesa-${pkgver}.tar.xz"
 	"0015-radv-ps4-set-up-the-GPU-like-the-GNM-driver-does-in-.patch"
 	"0016-wsi-videoout-4K-output-where-VideoOut-drives-a-4K-sc.patch")
 
-sha256sums=('58878dbad3a4bf7ec29639f5db8e2905631a52169729282a2f2614adf3cecbcf'
-	    'd94e89e6579428237aba45e4bfcec0f9e78f4415ac13feae33e13af947ee8882'
-	    'c9f993515c626f3f12b984f354ff819429b1bd980256698308a0ca94405419c0'
+sha256sums=('efd4bb08cdb7c365a812cd4e6c9202ab55b2f22cdcd13c7d6c4f9647b799a4ef'
+	    '1d3bade67eb825badaede06aa29b08745214c955c49dea22596218fbe2742072'
+	    'be3145ba141141fd7e9fa951ef7d665216d367b1f24a426337280f16ad24dd2e'
 	    '0222b6264437f707081b38571da6f811e1b31946944e5a7552d813fc47903501'
 	    'd0fd9e36e07c6d9229a945b0679f669c84a6159c80d2b43ba4b143edc04bc6a5'
 	    '7d31857f4eb2c8f174275c91f777ca8d76c3e1586feed861b51df963c604eb87'
-	    '5216c970b6c43755a4807f7942c74d803f570f149370240044749358f4485ffc'
+	    'dfa925094b19797021c4462625406903d082d8e37256b647369c085755be87c4'
 	    '42233484dbe0bf33f1361aa07eb9a1488f1c3adf647f91b28a2ab70045529758'
 	    '1c9d2f45b9406724625954aae017b8cdff261f1abe9b670406c10dbf18fe850c'
 	    '0457a51a62f1292bafd168b762e6176219a2aa1244ea83a531cb36ce5d1d8e5b'
