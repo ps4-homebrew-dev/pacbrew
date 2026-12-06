@@ -1,13 +1,13 @@
 pkgname=ps4-homebrew-mpv
-pkgver=0.41.0
-pkgrel=2
+pkgver=0.42.0
+pkgrel=1
 pkgdesc='a free, open source, and cross-platform media player'
 url='https://mpv.io/'
 arch=('any')
 license=('GPL-2.0-or-later AND LGPL-2.1-or-later')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/mpv-player/mpv/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('ee21092a5ee427353392360929dc64645c54479aefdb5babc5cfbb5fad626209')
+sha256sums=('bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-libcxx' 'ps4-homebrew-mesa'
 	    'ps4-homebrew-sdl2' 'ps4-homebrew-sdl2_image' 'ps4-homebrew-ffmpeg'
