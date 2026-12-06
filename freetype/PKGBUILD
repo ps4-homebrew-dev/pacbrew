@@ -1,12 +1,12 @@
 pkgname=ps4-homebrew-freetype
-pkgver=2.13.2
+pkgver=2.15.0
 pkgrel=1
 pkgdesc='FreeType is a freely available software library to render fonts.'
 arch=('any')
 url='https://www.freetype.org/'
 license=(GPL2+ custom:FreeType)
 source=("https://download.savannah.gnu.org/releases/freetype/freetype-$pkgver.tar.gz")
-sha256sums=('1ac27e16c134a7f2ccea177faba19801131116fd682efc1f5737037c5db224b5')
+sha256sums=('9186627467a616d9a9e3e574748ac0c45fa77398e6364edef3041a8ba8d92f64')
 options=(!strip !libtool staticlibs)
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
