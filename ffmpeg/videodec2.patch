@@ -1,8 +1,8 @@
 diff --git a/configure b/configure
-index 86a2437..5b82c97 100755
+index f5e1fbb..39e8723 100755
 --- a/configure
 +++ b/configure
-@@ -370,6 +370,7 @@ External library support:
+@@ -368,6 +368,7 @@ External library support:
    --disable-v4l2-m2m       disable V4L2 mem2mem code [autodetect]
    --disable-vaapi          disable Video Acceleration API (mainly Unix/Intel) code [autodetect]
    --disable-vdpau          disable Nvidia Video Decode and Presentation API for Unix code [autodetect]
@@ -10,15 +10,15 @@ index 86a2437..5b82c97 100755
    --disable-videotoolbox   disable VideoToolbox code [autodetect]
    --disable-vulkan         disable Vulkan code [autodetect]
    --enable-vulkan-static   statically link to libvulkan [no]
-@@ -2162,6 +2163,7 @@ HWACCEL_LIBRARY_LIST="
+@@ -2177,6 +2178,7 @@ HWACCEL_LIBRARY_LIST="
+     libvpl
      mmal
-     omx
      opencl
 +    videodec2
  "
  
  DOCUMENT_LIST="
-@@ -3595,6 +3597,8 @@ h264_rkmpp_encoder_deps="rkmpp"
+@@ -3623,6 +3625,8 @@ h264_rkmpp_encoder_deps="rkmpp"
  h264_vaapi_encoder_select="atsc_a53 cbs_h264 vaapi_encode"
  h264_vulkan_encoder_select="atsc_a53 cbs_h264 vulkan_encode"
  h264_v4l2m2m_decoder_deps="v4l2_m2m h264_v4l2_m2m"
@@ -27,7 +27,7 @@ index 86a2437..5b82c97 100755
  h264_v4l2m2m_decoder_select="h264_mp4toannexb_bsf"
  h264_v4l2m2m_encoder_deps="v4l2_m2m h264_v4l2_m2m"
  hevc_amf_encoder_deps="amf"
-@@ -3621,6 +3625,8 @@ hevc_vaapi_encoder_deps="VAEncPictureParameterBufferHEVC"
+@@ -3649,6 +3653,8 @@ hevc_vaapi_encoder_deps="VAEncPictureParameterBufferHEVC"
  hevc_vaapi_encoder_select="atsc_a53 cbs_h265 vaapi_encode"
  hevc_vulkan_encoder_select="atsc_a53 cbs_h265 vulkan_encode"
  hevc_v4l2m2m_decoder_deps="v4l2_m2m hevc_v4l2_m2m"
@@ -36,22 +36,22 @@ index 86a2437..5b82c97 100755
  hevc_v4l2m2m_decoder_select="hevc_mp4toannexb_bsf"
  hevc_v4l2m2m_encoder_deps="v4l2_m2m hevc_v4l2_m2m"
  mjpeg_cuvid_decoder_deps="cuvid"
-@@ -7495,6 +7501,10 @@ enabled omx_rpi           && { test_code cc OMX_Core.h OMX_IndexConfigBrcmVideoR
-                                  test_code cc OMX_Core.h OMX_IndexConfigBrcmVideoRequestIFrame; } ||
-                                die "ERROR: OpenMAX IL headers from raspberrypi/firmware not found"; } &&
-                              enable omx
+@@ -7450,6 +7456,10 @@ enabled openal            && { check_pkg_config openal "openal >= 1.1" "AL/al.h"
+                                die "ERROR: openal not found"; } &&
+                              { test_cpp_condition "AL/al.h" "defined(AL_VERSION_1_1)" ||
+                                die "ERROR: openal must be installed and version must be 1.1 or compatible"; }
 +enabled videodec2         && { check_func_headers dlfcn.h "dlopen dlsym" &&
 +                               check_func sceKernelAllocateDirectMemory &&
 +                               check_func sceSysmoduleLoadModule ||
 +                               die "ERROR: videodec2 requires the PS4/PS5 SDK (libkernel, libSceSysmodule, dlopen)"; }
- enabled omx               && require_headers OMX_Core.h && \
-     warn "The OpenMAX encoders are deprecated and will be removed in future versions"
- 
+ enabled opencl            && { check_pkg_config opencl OpenCL CL/cl.h clEnqueueNDRangeKernel ||
+                                check_lib opencl OpenCL/cl.h clEnqueueNDRangeKernel "-framework OpenCL" ||
+                                check_lib opencl CL/cl.h clEnqueueNDRangeKernel -lOpenCL ||
 diff --git a/libavcodec/Makefile b/libavcodec/Makefile
-index 1410bd8..bfb1764 100644
+index 2ea4f94..a8b5300 100644
 --- a/libavcodec/Makefile
 +++ b/libavcodec/Makefile
-@@ -447,6 +447,7 @@ OBJS-$(CONFIG_H264_QSV_DECODER)        += qsvdec.o
+@@ -449,6 +449,7 @@ OBJS-$(CONFIG_H264_QSV_DECODER)        += qsvdec.o
  OBJS-$(CONFIG_H264_QSV_ENCODER)        += qsvenc_h264.o
  OBJS-$(CONFIG_H264_RKMPP_DECODER)      += rkmppdec.o
  OBJS-$(CONFIG_H264_RKMPP_ENCODER)      += rkmppenc.o
@@ -59,7 +59,7 @@ index 1410bd8..bfb1764 100644
  OBJS-$(CONFIG_H264_VAAPI_ENCODER)      += vaapi_encode_h264.o h264_levels.o \
                                            h2645data.o hw_base_encode_h264.o
  OBJS-$(CONFIG_H264_VULKAN_ENCODER)     += vulkan_encode.o vulkan_encode_h264.o \
-@@ -477,6 +478,7 @@ OBJS-$(CONFIG_HEVC_QSV_DECODER)        += qsvdec.o
+@@ -479,6 +480,7 @@ OBJS-$(CONFIG_HEVC_QSV_DECODER)        += qsvdec.o
  OBJS-$(CONFIG_HEVC_QSV_ENCODER)        += qsvenc_hevc.o hevc/ps_enc.o
  OBJS-$(CONFIG_HEVC_RKMPP_DECODER)      += rkmppdec.o
  OBJS-$(CONFIG_HEVC_RKMPP_ENCODER)      += rkmppenc.o
@@ -68,10 +68,10 @@ index 1410bd8..bfb1764 100644
                                            h2645data.o hw_base_encode_h265.o
  OBJS-$(CONFIG_HEVC_VULKAN_ENCODER)     += vulkan_encode.o vulkan_encode_h265.o \
 diff --git a/libavcodec/allcodecs.c b/libavcodec/allcodecs.c
-index 695214f..84358eb 100644
+index b12dcc4..e962676 100644
 --- a/libavcodec/allcodecs.c
 +++ b/libavcodec/allcodecs.c
-@@ -887,6 +887,7 @@ extern const FFCodec ff_h264_omx_encoder;
+@@ -882,6 +882,7 @@ extern const FFCodec ff_h264_oh_encoder;
  extern const FFCodec ff_h264_qsv_encoder;
  extern const FFCodec ff_h264_v4l2m2m_encoder;
  extern const FFCodec ff_h264_vaapi_encoder;
@@ -79,7 +79,7 @@ index 695214f..84358eb 100644
  extern const FFCodec ff_h264_videotoolbox_encoder;
  extern const FFCodec ff_h264_vulkan_encoder;
  extern const FFCodec ff_hevc_amf_encoder;
-@@ -902,6 +903,7 @@ extern const FFCodec ff_hevc_oh_encoder;
+@@ -897,6 +898,7 @@ extern const FFCodec ff_hevc_oh_encoder;
  extern const FFCodec ff_hevc_qsv_encoder;
  extern const FFCodec ff_hevc_v4l2m2m_encoder;
  extern const FFCodec ff_hevc_vaapi_encoder;
