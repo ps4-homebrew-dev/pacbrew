@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-openal
-pkgver=1.24.3
+pkgver=1.25.2
 pkgrel=1
 pkgdesc='Cross-platform 3D audio library, software implementation'
 arch=('any')
@@ -7,7 +7,7 @@ url='https://github.com/kcat/openal-soft'
 license=('LGPL-2.0-or-later')
 options=(!strip !libtool staticlibs)
 source=("https://github.com/kcat/openal-soft/archive/refs/tags/$pkgver.tar.gz")
-sha256sums=('7e1fecdeb45e7f78722b776c5cf30bd33934b961d7fd2a11e0494e064cc631ce')
+sha256sums=('fb27e5839aa11f0e5b9d33756965291fad5d6909ab928ea1f796f4a1a6877894')
 
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-ffmpeg' 'ps4-homebrew-libsndfile'
