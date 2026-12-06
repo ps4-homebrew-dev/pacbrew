@@ -23,7 +23,7 @@ build() {
 
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared
-    ${MAKE}
+    ${MAKE} bin_PROGRAMS=
 }
 
 package() {
@@ -31,5 +31,5 @@ package() {
     cd fribidi-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    make install
+    make install bin_PROGRAMS=
 }

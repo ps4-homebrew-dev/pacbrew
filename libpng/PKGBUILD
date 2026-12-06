@@ -24,7 +24,7 @@ build() {
 
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared \
-		--disable-tests
+		--disable-tests --disable-tools
     ${MAKE}
 }
 

@@ -22,6 +22,7 @@ build() {
     ${CMAKE} -DCMAKE_BUILD_TYPE=Release \
 	     -DENABLE_STATIC=YES \
 	     -DENABLE_SHARED=NO \
+	     -DWITH_TOOLS=NO \
 	     -B build \
              -S .
     ${MAKE} -C build

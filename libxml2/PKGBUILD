@@ -30,7 +30,7 @@ build() {
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared \
 		--without-python
-    ${MAKE} V=1
+    ${MAKE} V=1 bin_PROGRAMS=
 }
 
 package() {
@@ -38,6 +38,6 @@ package() {
     cd libxml2-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    make install
+    make install bin_PROGRAMS=
 
 }

@@ -34,5 +34,5 @@ package() {
     cd miniupnpc-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    ${MAKE} install OS=amiga # :D
+    ${MAKE} install-static EXECUTABLES= # :D
 }

@@ -30,6 +30,11 @@ build() {
 	     -DHAVE_STRERRORLEN_S=NO \
 	     -DHAVE_STRERROR_S=NO \
 	     -DHAVE_FTS_OPEN=NO \
+	     -DBUILD_TOOLS=OFF \
+	     -DBUILD_REGRESS=OFF \
+	     -DBUILD_OSSFUZZ=OFF \
+	     -DBUILD_EXAMPLES=OFF \
+	     -DBUILD_DOC=OFF \
 	     -B build \
              -S .
     ${MAKE} -C build

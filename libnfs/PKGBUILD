@@ -29,7 +29,7 @@ build() {
     export CFLAGS="-Wno-cast-align"
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared \
-		--without-libkrb5
+		--without-libkrb5 --disable-utils
     ${MAKE}
 }
 

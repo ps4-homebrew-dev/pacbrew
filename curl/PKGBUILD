@@ -34,7 +34,7 @@ build() {
 		--with-openssl --without-libpsl \
 		--with-ca-bundle="${PREFIX}/etc/ca-bundle.crt" \
 		--disable-docs
-    ${MAKE}
+    ${MAKE} bin_PROGRAMS= dist_bin_SCRIPTS=
 }
 
 package() {
@@ -42,7 +42,7 @@ package() {
     cd curl-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    ${MAKE} install
+    ${MAKE} install bin_PROGRAMS= dist_bin_SCRIPTS=
 
     mkdir -p "${DESTDIR}/${PREFIX}/etc"
     cp ca-bundle.crt "${DESTDIR}/${PREFIX}/etc"

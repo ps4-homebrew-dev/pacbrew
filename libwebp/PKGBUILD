@@ -27,7 +27,7 @@ build() {
 
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared
-    ${MAKE}
+    ${MAKE} bin_PROGRAMS=
 }
 
 package() {
@@ -35,5 +35,5 @@ package() {
     cd libwebp-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    ${MAKE} install
+    ${MAKE} install bin_PROGRAMS=
 }

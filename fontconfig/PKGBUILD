@@ -23,7 +23,7 @@ build() {
     ac_cv_va_copy=C99 ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared \
 		--with-default-fonts="/preinst/common/font,/system_ex/common_ex/font2,${PREFIX}/share/fonts"
-    ${MAKE}
+    ${MAKE} bin_PROGRAMS=
 }
 
 package() {
@@ -31,5 +31,5 @@ package() {
     cd fontconfig-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    make install
+    make install bin_PROGRAMS=
 }

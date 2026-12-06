@@ -26,6 +26,8 @@ build() {
 
     ${MESON} setup builddir \
 	     -Dlibmpv=true \
+	     -Dcplayer=false \
+	     -Dmanpage-build=disabled \
 	     -Dsdl2-audio=enabled \
 	     -Dsdl2-video=enabled \
 	     -Dsdl2-gamepad=enabled

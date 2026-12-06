@@ -24,7 +24,8 @@ build() {
 
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared \
-		--disable-openssl
+		--disable-openssl --disable-samples \
+		--disable-libevent-regress
     ${MAKE} V=1
 }
 
@@ -33,5 +34,5 @@ package() {
     cd libevent-${pkgver}-stable
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    ${MAKE} install
+    ${MAKE} install dist_bin_SCRIPTS=
 }

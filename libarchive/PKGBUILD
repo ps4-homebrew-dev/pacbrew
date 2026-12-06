@@ -25,7 +25,7 @@ build() {
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared \
 		--disable-bsdtar --disable-bsdcat \
-		--disable-bsdcpio --disable-acl \
+		--disable-bsdcpio --disable-bsdunzip --disable-acl \
 		--without-openssl --without-xml2
     ${MAKE}
 }

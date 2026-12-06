@@ -24,6 +24,8 @@ build() {
     ./configure --prefix="${PREFIX}" --target=generic-gnu \
 		--enable-static --disable-shared \
 		--disable-install-docs --disable-install-srcs \
+		--disable-install-bins --disable-examples \
+		--disable-tools --disable-docs \
 		--disable-unit-tests \
 		--enable-postproc \
 		--enable-vp8 --enable-vp9 \

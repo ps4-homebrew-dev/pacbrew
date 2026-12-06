@@ -24,6 +24,7 @@ build() {
     ${CMAKE} -DCMAKE_BUILD_TYPE=Release \
 	     -DLIBDEFLATE_BUILD_STATIC_LIB=YES \
 	     -DLIBDEFLATE_BUILD_SHARED_LIB=NO \
+	     -DLIBDEFLATE_BUILD_GZIP=NO \
 	     -B build \
              -S .
     ${MAKE} -C build
