@@ -28,7 +28,7 @@ build() {
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared \
 		--disable-sdl
-    ${MAKE}
+    ${MAKE} bin_PROGRAMS=
 }
 
 package() {
@@ -36,5 +36,5 @@ package() {
     cd libmpeg2-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    make install
+    make install bin_PROGRAMS=
 }

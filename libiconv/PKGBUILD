@@ -31,5 +31,9 @@ package() {
     cd libiconv-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    make install
+    # Install the libraries and headers only (skips src/, i.e. the iconv binary)
+    ${MAKE} -C libcharset install
+    ${MAKE} -C lib install
+    install -d "${DESTDIR}${PREFIX}/include"
+    install -m 644 include/iconv.h.inst "${DESTDIR}${PREFIX}/include/iconv.h"
 }
