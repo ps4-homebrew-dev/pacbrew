@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-lua
-pkgver=5.4.6
+pkgver=5.5.1
 pkgrel=1
 pkgdesc='Powerful lightweight programming language designed for extending applications'
 arch=('any')
@@ -7,7 +7,7 @@ url='https://www.lua.org/'
 license=('MIT')
 options=(!strip !libtool staticlibs)
 source=("https://www.lua.org/ftp/lua-$pkgver.tar.gz")
-sha256sums=('7d5ea1b9cb6aa0b59ca3dde1c6adcb57ef83a1ba8e5432c0ecd06bf439b3ad88')
+sha256sums=('1c4b4068d67061f2a2231ad2b5422e77acea1487ea9890f6320af614f4373dce')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-openlibm')
 
