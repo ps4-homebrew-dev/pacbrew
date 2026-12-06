@@ -1,0 +1,19 @@
+From: ps4-homebrew-dev
+Subject: [PATCH] x86: include the intrinsics sub-headers with the PS4's clang
+
+The PS4's clang, like clang-cl, only declares the AVX intrinsics in
+<immintrin.h> when AVX is enabled globally, so include the sub-headers
+directly as is already done for MSVC.
+
+---
+--- a/lib/x86/cpu_features.h
++++ b/lib/x86/cpu_features.h
+@@ -74,7 +74,7 @@
+  * immintrin.h incorrectly skips including sub-headers, so include those too.
+  */
+ #  include <immintrin.h>
+-#  if defined(_MSC_VER) && defined(__clang__)
++#  if (defined(_MSC_VER) || defined(__SCE__)) && defined(__clang__)
+ #    include <tmmintrin.h>
+ #    include <smmintrin.h>
+ #    include <wmmintrin.h>

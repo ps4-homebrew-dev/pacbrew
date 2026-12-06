@@ -1,13 +1,15 @@
 pkgname=ps4-homebrew-libdeflate
-pkgver=1.17
+pkgver=1.27
 pkgrel=1
 pkgdesc='Heavily optimized library for DEFLATE/zlib/gzip compression and decompression'
 arch=('any')
 url='https://github.com/ebiggers/libdeflate'
 license=('MIT')
 options=(!strip !libtool staticlibs)
-source=("https://github.com/ebiggers/libdeflate/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('fa4615af671513fa2a53dc2e7a89ff502792e2bdfc046869ef35160fcc373763')
+source=("https://github.com/ebiggers/libdeflate/archive/refs/tags/v$pkgver.tar.gz"
+	'0001-x86-include-the-intrinsics-sub-headers-with-the-PS4-clang.patch')
+sha256sums=('ba2050017be82bac2b18b0bb0e27f1991fc2365cbe5ad5582e05371c617ab1cb'
+	    'ac143fc1ec5849b4e17d883f7e5fc4310835ae1e6bc0d81f5506e4206a1a41ba')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
 
@@ -15,6 +17,9 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+
+    cd libdeflate-$pkgver
+    patch -Np1 -i "${srcdir}/0001-x86-include-the-intrinsics-sub-headers-with-the-PS4-clang.patch"
 }
 
 build() {
