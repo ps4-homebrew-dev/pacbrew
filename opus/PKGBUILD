@@ -1,12 +1,12 @@
 pkgname=ps4-homebrew-opus
-pkgver=1.5.2
+pkgver=1.6.1
 pkgrel=1
 pkgdesc='Totally open, royalty-free, highly versatile audio codec'
 arch=('any')
 url='https://www.opus-codec.org'
 license=('BSD-3-Clause')
-source=("https://downloads.xiph.org/releases/opus/opus-$pkgver.tar.gz")
-sha256sums=('65c1d2f78b9f2fb20082c38cbe47c951ad5839345876e46941612ee87f9a7ce1')
+source=("opus-$pkgver.tar.gz::https://github.com/xiph/opus/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('bf0b97ec7a65890b8db90ef94c4d6c18de12584c3085031953a10986f5917745')
 options=(!strip !libtool staticlibs)
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
@@ -15,6 +15,12 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+
+    # The tag tarball has no configure script. autogen.sh would download the
+    # DNN models, which are optional and not used here, so just run autoreconf.
+    cd opus-$pkgver
+    echo "PACKAGE_VERSION=\"$pkgver\"" > package_version
+    autoreconf -fi
 }
 
 build() {
