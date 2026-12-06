@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-libiconv
-pkgver=1.18
+pkgver=1.19
 pkgrel=1
 pkgdesc='GNU charset conversion library'
 arch=('any')
@@ -7,7 +7,7 @@ url='http://www.gnu.org/software/libiconv/'
 license=('LGPL')
 options=(!strip !libtool staticlibs)
 source=("https://ftp.gnu.org/pub/gnu/libiconv/libiconv-$pkgver.tar.gz")
-sha256sums=('3b08f5f4f9b4eb82f151a7040bfd6fe6c6fb922efe4b1659c66ea933276965e8')
+sha256sums=('88dd96a8c0464eca144fc791ae60cd31cd8ee78321e67397e25fc095c4a19aa6')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
 
@@ -23,7 +23,9 @@ build() {
 
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared
-    ${MAKE}
+    # Build the libraries only: srclib/ and src/ are for the iconv binary
+    ${MAKE} lib/localcharset.h
+    ${MAKE} -C lib
 }
 
 package() {
