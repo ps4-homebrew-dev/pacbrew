@@ -1,13 +1,13 @@
 pkgname=ps4-homebrew-sqlite
-pkgver=3.52.0
+pkgver=3.54.1
 pkgrel=1
 pkgdesc="A C library that implements an SQL database engine"
 arch=('any')
 license=('LicenseRef-Sqlite')
 url="https://www.sqlite.org/"
 options=(!strip !libtool staticlibs)
-source=(https://www.sqlite.org/2026/sqlite-src-3520000.zip)
-sha256sums=('652a98ca833ed638809a52bec225a7f37799f71a995778f9ccb68ad03bd1fc11')
+source=("sqlite-$pkgver.tar.gz::https://github.com/sqlite/sqlite/archive/refs/tags/version-$pkgver.tar.gz")
+sha256sums=('41bba7dd1793db5a7c2c24de168226d30c4cc969b3d786c353afe55e49d7e5bf')
 makedepends=('ps4-homebrew-sdk')
 
 groups=('ps4-homebrew-dev')
@@ -20,7 +20,7 @@ prepare() {
 
 build() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd sqlite-src-3520000
+    cd sqlite-version-$pkgver
 
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared --disable-tcl
@@ -30,7 +30,7 @@ build() {
 
 package() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd sqlite-src-3520000
+    cd sqlite-version-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
 
