@@ -1,5 +1,5 @@
 pkgname=ps4-homebrew-dav1d
-pkgver=1.5.1
+pkgver=1.5.5
 pkgrel=1
 pkgdesc='AV1 cross-platform decoder focused on speed and correctness'
 url='https://code.videolan.org/videolan/dav1d'
@@ -8,7 +8,7 @@ license=('BSD-2-Clause')
 options=(!strip !libtool staticlibs)
 source=("https://code.videolan.org/videolan/dav1d/-/archive/${pkgver}/dav1d-${pkgver}.tar.gz"
 	'0001-thread.h-let-pthread_np.h-include-sys-param.h-on-FreeBSD.patch')
-sha256sums=('fa635e2bdb25147b1384007c83e15de44c589582bb3b9a53fc1579cb9d74b695'
+sha256sums=('76ad07ab121d68407b64a6f50f540c90ca0b066d178bdc9adbea14acf4ce25a9'
 	    '31f60ef9efe36462d2e057417663ac4b4feeff1496bfa67d5557c7ef50ad1427')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
