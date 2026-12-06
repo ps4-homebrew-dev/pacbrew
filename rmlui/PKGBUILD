@@ -1,12 +1,12 @@
 pkgname=ps4-homebrew-rmlui
-pkgver=6.2
+pkgver=6.3
 pkgrel=1
 pkgdesc='A HTML/CSS User Interface library'
 arch=('any')
 url='https://mikke89.github.io/RmlUiDoc'
 license=('MIT')
 source=("https://github.com/mikke89/RmlUi/archive/refs/tags/$pkgver.tar.gz")
-sha256sums=('814c3ff7b9666280338d8f0dda85979f5daf028d01c85fc8975431d1e2fd8e8b')
+sha256sums=('d977298bb6147610e5984d5db85ddf284020d655a8713913f6982074f1dbdede')
 options=(!strip libtool staticlibs)
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-libcxx' 'ps4-homebrew-luajit'
