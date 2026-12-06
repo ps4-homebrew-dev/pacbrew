@@ -30,7 +30,8 @@ build() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
     ./configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
 		--enable-static --disable-shared
-    ${MAKE} V=1
+    # Passed to make, since magic/Makefile overrides it from the environment
+    ${MAKE} V=1 FILE_COMPILE="${FILE_COMPILE}" bin_PROGRAMS=
 }
 
 package() {
@@ -38,5 +39,5 @@ package() {
     cd file-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
-    ${MAKE} install
+    ${MAKE} install bin_PROGRAMS=
 }
