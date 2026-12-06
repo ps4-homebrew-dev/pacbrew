@@ -1,13 +1,12 @@
 pkgname=ps4-homebrew-sdl2_kitchensink
-pkgver=2.0.0
-_tagsuffix="-a2"
+pkgver=2.0.2
 pkgrel=1
 pkgdesc="FFmpeg and SDL2 based library for audio and video playback, written in C99."
 arch=('any')
 url="https://katajakasa.github.io/SDL_kitchensink/"
 license=('MIT')
-source=("https://github.com/katajakasa/SDL_kitchensink/archive/refs/tags/$pkgver$_tagsuffix.tar.gz")
-sha256sums=('6282a949fa69c56fa046f10ab0cca717cf7ee7d7633148bb0c08d459e232062e')
+source=("https://github.com/katajakasa/SDL_kitchensink/archive/refs/tags/$pkgver.tar.gz")
+sha256sums=('4e7f2508a57a00cf58428fdf7726db132b9682c8f00ac0e626f17a3283c31ca8')
 options=(!strip !libtool staticlibs)
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
@@ -21,7 +20,7 @@ prepare() {
 
 build() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd SDL_kitchensink-$pkgver$_tagsuffix
+    cd SDL_kitchensink-$pkgver
 
     ${CMAKE} -DCMAKE_BUILD_TYPE=Release \
 	     -DBUILD_STATIC=YES \
@@ -33,7 +32,7 @@ build() {
 
 package() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd SDL_kitchensink-$pkgver$_tagsuffix
+    cd SDL_kitchensink-$pkgver
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
     ${MAKE} -C build install
