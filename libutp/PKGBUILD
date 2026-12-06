@@ -1,13 +1,14 @@
 pkgname=ps4-homebrew-libutp
 pkgver=r207.490874c
+_commit=490874c44a2ecf914404b0a20e043c9755fff47b
 pkgrel=1
 pkgdesc='uTorrent Transport Protocol library'
 url='https://github.com/bittorrent/libutp'
 arch=('any')
 license=('custom:Public Domain')
 options=(!strip !libtool staticlibs)
-source=(git+https://github.com/transmission/libutp.git)
-sha256sums=('SKIP')
+source=("libutp-$_commit.tar.gz::https://github.com/transmission/libutp/archive/$_commit.tar.gz")
+sha256sums=('9137af680cd9cae52444604528c0d3f84c82e79321615f507ef237fe086b5013')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-libcxx')
 
@@ -17,14 +18,9 @@ prepare() {
     fi
 }
 
-pkgver() {
-    cd libutp
-    printf "r%s.%s" "$(git rev-list --count HEAD)" "$(git rev-parse --short HEAD)"
-}
-
 build() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd libutp
+    cd libutp-$_commit
 
     ${CMAKE} -DCMAKE_BUILD_TYPE=Release \
 	     -DLIBUTP_BUILD_PROGRAMS=OFF \
@@ -35,7 +31,7 @@ build() {
 
 package() {
     source "${PS4_HOMEBREW_SDK}/toolchain/orbis.sh"
-    cd libutp
+    cd libutp-$_commit
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
     ${MAKE} -C build install
