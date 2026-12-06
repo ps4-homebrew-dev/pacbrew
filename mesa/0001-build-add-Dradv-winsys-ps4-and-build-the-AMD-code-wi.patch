@@ -1,7 +1,7 @@
-From 52a6ac77ebf7ed2b639789d03d8f4410b33660ad Mon Sep 17 00:00:00 2001
+From 029212a4d3f2ec67405dc119f45840fd02508580 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 01/12] build: add -Dradv-winsys=ps4, and build the AMD code
+Subject: [PATCH 01/16] build: add -Dradv-winsys=ps4, and build the AMD code
  without DRM
 
 -Dradv-winsys selects the kernel interface RADV uses: amdgpu (the
@@ -31,7 +31,7 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  12 files changed, 59 insertions(+), 21 deletions(-)
 
 diff --git a/meson.build b/meson.build
-index d6e3a8b..d912730 100644
+index f4505ca..83e248b 100644
 --- a/meson.build
 +++ b/meson.build
 @@ -339,6 +339,17 @@ if freedreno_kmds.length() != 0 and freedreno_kmds != [ 'msm' ] and with_freedre
@@ -67,7 +67,7 @@ index d6e3a8b..d912730 100644
  with_gfxstream_emulated_android = with_gfxstream_vk and with_platform_android and host_machine.system() == 'linux'
  if with_gfxstream_emulated_android
    # When building the android_stub with a non-Bionic sysroot/target, we to have
-@@ -1897,7 +1916,7 @@ _drm_ver = '2.4.109'
+@@ -1901,7 +1920,7 @@ _drm_ver = '2.4.109'
  
  _libdrm_checks = [
    ['intel', with_gallium_i915],
@@ -97,19 +97,19 @@ index 93a60e3..27c6dd5 100644
    'radv-build-id',
    type : 'string',
 diff --git a/src/amd/addrlib/meson.build b/src/amd/addrlib/meson.build
-index 4f673b4..922c6cf 100644
+index 35ac568..253d1a3 100644
 --- a/src/amd/addrlib/meson.build
 +++ b/src/amd/addrlib/meson.build
-@@ -49,7 +49,8 @@ files_addrlib = files(
- )
+@@ -52,7 +52,8 @@ files_addrlib = files(
+ cpp_args_addrlib = ['-DADDR_FASTCALL=']
  
- # Skip the addrlib definition of ADDR_FASTCALL so as not to use regparm.
--cpp_args_addrlib = ['-DADDR_FASTCALL=', '-DADDR_ALLOW_SIMD=1']
+ # The SIMD path in addrlib only supports x86 and Aarch64 (NEON).
+-if host_machine.cpu_family() in ['x86', 'x86_64', 'aarch64']
 +# The PS4's Jaguar CPU has no AVX2, and its compiler rejects the AVX2 swizzlers.
-+cpp_args_addrlib = ['-DADDR_FASTCALL=', '-DADDR_ALLOW_SIMD=@0@'.format(with_radv_ps4 ? 0 : 1)]
++if host_machine.cpu_family() in ['x86', 'x86_64', 'aarch64'] and not with_radv_ps4
+   cpp_args_addrlib += '-DADDR_ALLOW_SIMD=1'
+ endif
  
- if host_machine.endian() == 'little'
-   cpp_args_addrlib += '-DLITTLEENDIAN_CPU'
 diff --git a/src/amd/common/ac_drm_fourcc.h b/src/amd/common/ac_drm_fourcc.h
 index 9ef1406..082b5ae 100644
 --- a/src/amd/common/ac_drm_fourcc.h
@@ -124,7 +124,7 @@ index 9ef1406..082b5ae 100644
  typedef uint64_t __u64;
  #define DRM_FORMAT_MOD_VENDOR_NONE    0
 diff --git a/src/amd/common/ac_gpu_info.c b/src/amd/common/ac_gpu_info.c
-index 6e4c0b0..837af8c 100644
+index 69f41b4..d75ce0d 100644
 --- a/src/amd/common/ac_gpu_info.c
 +++ b/src/amd/common/ac_gpu_info.c
 @@ -30,7 +30,8 @@
@@ -193,7 +193,7 @@ index 3843b25..e159d13 100644
  #else
     amdgpu_bo_handle abo;
 diff --git a/src/amd/common/ac_surface.c b/src/amd/common/ac_surface.c
-index 9eed327..624d55c 100644
+index a340fb0..22ec083 100644
 --- a/src/amd/common/ac_surface.c
 +++ b/src/amd/common/ac_surface.c
 @@ -23,7 +23,7 @@
@@ -219,7 +219,7 @@ index d0ff6c7..d83b22d 100644
      'ac_linux_drm.c',
    )
 diff --git a/src/amd/vulkan/radv_physical_device.c b/src/amd/vulkan/radv_physical_device.c
-index e23d375..fe39667 100644
+index a59b99e..e7d61b0 100644
 --- a/src/amd/vulkan/radv_physical_device.c
 +++ b/src/amd/vulkan/radv_physical_device.c
 @@ -34,7 +34,7 @@
@@ -249,7 +249,7 @@ index e23d375..fe39667 100644
        /* VK_EXT_pci_bus_info */
        .pciDomain = pdev->bus_info.domain,
        .pciBus = pdev->bus_info.bus,
-@@ -2473,7 +2473,7 @@ radv_get_physical_device_properties(struct radv_physical_device *pdev)
+@@ -2472,7 +2472,7 @@ radv_get_physical_device_properties(struct radv_physical_device *pdev)
     p->identicalMemoryTypeRequirements = false;
  
     /* VK_EXT_physical_device_drm */
@@ -258,7 +258,7 @@ index e23d375..fe39667 100644
     if (pdev->available_nodes & (1 << DRM_NODE_PRIMARY)) {
        p->drmHasPrimary = true;
        p->drmPrimaryMajor = (int64_t)major(pdev->primary_devid);
-@@ -2878,7 +2878,7 @@ fail_fd:
+@@ -2877,7 +2877,7 @@ fail_fd:
  VkResult
  create_drm_physical_device(struct vk_instance *vk_instance, struct _drmDevice *device, struct vk_physical_device **out)
  {
@@ -267,7 +267,7 @@ index e23d375..fe39667 100644
     bool supported_device = false;
  
     if (!(device->available_nodes & (1 << DRM_NODE_RENDER)))
-@@ -2919,7 +2919,7 @@ radv_physical_device_destroy(struct vk_physical_device *vk_device)
+@@ -2918,7 +2918,7 @@ radv_physical_device_destroy(struct vk_physical_device *vk_device)
     if (pdev->wsi_syncobj_fd != -1)
        close(pdev->wsi_syncobj_fd);
     simple_mtx_destroy(&pdev->drm_device_mtx);
@@ -299,10 +299,10 @@ index b2b681c..3e88dda 100644
     drmPciBusInfo bus_info;
  
 diff --git a/src/amd/vulkan/tools/radv_debug_hang.c b/src/amd/vulkan/tools/radv_debug_hang.c
-index 0e1a989..9005bdd 100644
+index 92a1605..c373524 100644
 --- a/src/amd/vulkan/tools/radv_debug_hang.c
 +++ b/src/amd/vulkan/tools/radv_debug_hang.c
-@@ -878,7 +878,7 @@ radv_dump_device_name(const struct radv_device *device, FILE *f)
+@@ -883,7 +883,7 @@ radv_dump_device_name(const struct radv_device *device, FILE *f)
  static void
  radv_dump_umr_ring(const struct radv_queue *queue, FILE *f)
  {
@@ -328,3 +328,6 @@ index 23b375f..53e8149 100644
        cpu_params = (struct wsi_cpu_image_params) {
           .base.image_type = WSI_IMAGE_TYPE_CPU,
        };
+-- 
+2.43.0
+

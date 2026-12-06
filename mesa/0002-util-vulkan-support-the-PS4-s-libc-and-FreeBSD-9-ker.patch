@@ -1,7 +1,7 @@
-From f625a8d087ed58fc136ecbde89838a709bad527c Mon Sep 17 00:00:00 2001
+From c0312ac3ffa1aba34b25b3f09ab2cfbea31f6ab6 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 02/12] util, vulkan: support the PS4's libc and FreeBSD 9
+Subject: [PATCH 02/16] util, vulkan: support the PS4's libc and FreeBSD 9
  kernel
 
 - futex: FreeBSD 9's UMTX_OP_WAIT_UINT takes a relative timeout.
@@ -21,17 +21,17 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  src/amd/vulkan/radv_pipeline.c         |  4 ++++
  src/amd/vulkan/tools/radv_debug_hang.c |  9 ++++++--
  src/util/futex.c                       | 31 ++++++++++++++++++++++++++
- src/util/memstream.c                   | 25 ++++++++++++++++-----
+ src/util/memstream.c                   | 23 ++++++++++++++-----
  src/util/memstream.h                   |  9 +++++++-
  src/util/os_file.c                     |  4 ++--
  src/vulkan/runtime/vk_device.c         |  2 +-
- 9 files changed, 75 insertions(+), 12 deletions(-)
+ 9 files changed, 73 insertions(+), 12 deletions(-)
 
 diff --git a/meson.build b/meson.build
-index d912730..1926c71 100644
+index 83e248b..7d92f12 100644
 --- a/meson.build
 +++ b/meson.build
-@@ -1639,6 +1639,7 @@ foreach h : ['xlocale.h', 'linux/futex.h', 'endian.h', 'dlfcn.h', 'sys/shm.h',
+@@ -1641,6 +1641,7 @@ foreach h : ['xlocale.h', 'linux/futex.h', 'endian.h', 'dlfcn.h', 'sys/shm.h',
  endforeach
  
  functions_to_detect = {
@@ -53,10 +53,10 @@ index 835cc9c..eaf38af 100644
     size_t size;
     FILE *f = open_memstream(&data, &size);
 diff --git a/src/amd/vulkan/radv_pipeline.c b/src/amd/vulkan/radv_pipeline.c
-index 6e48fa1..a2e9fb7 100644
+index c73afe0..cda1f8c 100644
 --- a/src/amd/vulkan/radv_pipeline.c
 +++ b/src/amd/vulkan/radv_pipeline.c
-@@ -1000,6 +1000,10 @@ radv_GetPipelineExecutableStatisticsKHR(VkDevice _device, const VkPipelineExecut
+@@ -999,6 +999,10 @@ radv_GetPipelineExecutableStatisticsKHR(VkDevice _device, const VkPipelineExecut
  static VkResult
  radv_copy_representation(void *data, size_t *data_size, const char *src)
  {
@@ -68,7 +68,7 @@ index 6e48fa1..a2e9fb7 100644
  
     if (!data) {
 diff --git a/src/amd/vulkan/tools/radv_debug_hang.c b/src/amd/vulkan/tools/radv_debug_hang.c
-index 9005bdd..318392f 100644
+index c373524..17b739b 100644
 --- a/src/amd/vulkan/tools/radv_debug_hang.c
 +++ b/src/amd/vulkan/tools/radv_debug_hang.c
 @@ -17,6 +17,7 @@
@@ -79,7 +79,7 @@ index 9005bdd..318392f 100644
  #include "util/os_time.h"
  #include "ac_debug.h"
  #include "ac_descriptors.h"
-@@ -1032,12 +1033,13 @@ radv_check_gpu_hangs(struct radv_queue *queue, const struct radv_winsys_submit_i
+@@ -1046,12 +1047,13 @@ radv_check_gpu_hangs(struct radv_queue *queue, const struct radv_winsys_submit_i
  
     for (uint32_t i = 0; i < RADV_DEVICE_FAULT_CHUNK_COUNT; i++) {
  
@@ -94,7 +94,7 @@ index 9005bdd..318392f 100644
        }
  
        if (!f)
-@@ -1088,7 +1090,10 @@ radv_check_gpu_hangs(struct radv_queue *queue, const struct radv_winsys_submit_i
+@@ -1102,7 +1104,10 @@ radv_check_gpu_hangs(struct radv_queue *queue, const struct radv_winsys_submit_i
           break;
        }
  
@@ -163,10 +163,10 @@ index df3e949..ccb5871 100644
  
  #include <sys/futex.h>
 diff --git a/src/util/memstream.c b/src/util/memstream.c
-index bd909b7..dbcb88f 100644
+index 74048f4..6f754e3 100644
 --- a/src/util/memstream.c
 +++ b/src/util/memstream.c
-@@ -63,6 +63,17 @@ u_memstream_open(struct u_memstream *mem, char **bufp, size_t *sizep)
+@@ -69,6 +69,17 @@ u_memstream_open(struct u_memstream *mem, char **bufp, size_t *sizep)
     }
  
     return success;
@@ -184,7 +184,7 @@ index bd909b7..dbcb88f 100644
  #else
     FILE *const f = open_memstream(bufp, sizep);
     mem->f = f;
-@@ -70,7 +81,7 @@ u_memstream_open(struct u_memstream *mem, char **bufp, size_t *sizep)
+@@ -76,7 +87,7 @@ u_memstream_open(struct u_memstream *mem, char **bufp, size_t *sizep)
  #endif
  }
  
@@ -193,7 +193,7 @@ index bd909b7..dbcb88f 100644
  static void
  u_memstream_update_buffer(struct u_memstream *mem)
  {
-@@ -84,18 +95,22 @@ u_memstream_update_buffer(struct u_memstream *mem)
+@@ -90,17 +101,19 @@ u_memstream_update_buffer(struct u_memstream *mem)
        fseek(f, 0, SEEK_SET);
        fread(*mem->bufp, 1, size, f);
        (*mem->bufp)[size] = '\0';
@@ -213,12 +213,9 @@ index bd909b7..dbcb88f 100644
 -#ifdef _WIN32
 +#ifdef U_MEMSTREAM_TMPFILE
     u_memstream_update_buffer(mem);
-+#endif
-+#ifdef _WIN32
-    remove(mem->temp);
  #endif
  
-@@ -105,10 +120,10 @@ u_memstream_close(struct u_memstream *mem)
+@@ -114,10 +127,10 @@ u_memstream_close(struct u_memstream *mem)
  int
  u_memstream_flush(struct u_memstream *mem)
  {
@@ -279,10 +276,10 @@ index 7d99383..ab45fcc 100644
     size_t len;
     if (sysctl(mib, ARRAY_SIZE(mib), NULL, &len, NULL, 0))
 diff --git a/src/vulkan/runtime/vk_device.c b/src/vulkan/runtime/vk_device.c
-index 1b422dc..9c52ed8 100644
+index d6bce97..2779833 100644
 --- a/src/vulkan/runtime/vk_device.c
 +++ b/src/vulkan/runtime/vk_device.c
-@@ -881,7 +881,7 @@ vk_device_get_timestamp(struct vk_device *device, VkTimeDomainKHR domain,
+@@ -878,7 +878,7 @@ vk_device_get_timestamp(struct vk_device *device, VkTimeDomainKHR domain,
  #if defined(CLOCK_MONOTONIC_RAW)
        clockid = CLOCK_MONOTONIC_RAW;
        break;
@@ -291,3 +288,6 @@ index 1b422dc..9c52ed8 100644
        clockid = CLOCK_MONOTONIC_FAST;
        break;
  #else
+-- 
+2.43.0
+

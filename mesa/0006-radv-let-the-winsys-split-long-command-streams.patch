@@ -1,7 +1,7 @@
-From 108d0f7134368f7ffd2a2223bea1a096e0998a07 Mon Sep 17 00:00:00 2001
+From d7504515d6bd754b845b44c3287fd60ae9a3f4fe Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 06/12] radv: let the winsys split long command streams
+Subject: [PATCH 06/16] radv: let the winsys split long command streams
 
 A winsys whose submissions are limited in size and may each start from
 reset GPU state (the PS4's) can ask for a stream to be split before a
@@ -13,16 +13,16 @@ queries, inherited render passes).
 Co-authored-by: Mihawk <163614687+mihawk-99@users.noreply.github.com>
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
 ---
- src/amd/vulkan/radv_cmd_buffer.c    | 178 +++++++++++++++++++++-------
+ src/amd/vulkan/radv_cmd_buffer.c    | 179 +++++++++++++++++++++-------
  src/amd/vulkan/radv_cmd_buffer.h    |   3 +
  src/amd/vulkan/radv_radeon_winsys.h |   6 +
- 3 files changed, 142 insertions(+), 45 deletions(-)
+ 3 files changed, 143 insertions(+), 45 deletions(-)
 
 diff --git a/src/amd/vulkan/radv_cmd_buffer.c b/src/amd/vulkan/radv_cmd_buffer.c
-index 3f73795..efb4073 100644
+index 18950a0..5693fa0 100644
 --- a/src/amd/vulkan/radv_cmd_buffer.c
 +++ b/src/amd/vulkan/radv_cmd_buffer.c
-@@ -10517,6 +10517,63 @@ radv_cmd_buffer_replicate_msrtss_rendering(struct radv_cmd_buffer *cmd_buffer, c
+@@ -10623,13 +10623,69 @@ radv_cmd_buffer_replicate_msrtss_rendering(struct radv_cmd_buffer *cmd_buffer, c
     radv_meta_end(cmd_buffer);
  }
  
@@ -83,10 +83,9 @@ index 3f73795..efb4073 100644
 +   radv_emit_framebuffer_state(cmd_buffer);
 +}
 +
- VKAPI_ATTR void VKAPI_CALL
- radv_CmdBeginRendering(VkCommandBuffer commandBuffer, const VkRenderingInfo *pRenderingInfo)
+ static void
+ radv_cmd_buffer_begin_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRenderingInfo *pRenderingInfo)
  {
-@@ -10524,7 +10581,6 @@ radv_CmdBeginRendering(VkCommandBuffer commandBuffer, const VkRenderingInfo *pRe
     struct radv_device *device = radv_cmd_buffer_device(cmd_buffer);
     const struct radv_physical_device *pdev = radv_device_physical(device);
     VkExtent2D screen_scissor = {pdev->image_props.max_dims.width, pdev->image_props.max_dims.height};
@@ -94,7 +93,7 @@ index 3f73795..efb4073 100644
     bool disable_constant_encode_ac01 = false;
  
     assert(!cmd_buffer->state.render.active);
-@@ -10857,55 +10913,19 @@ radv_CmdBeginRendering(VkCommandBuffer commandBuffer, const VkRenderingInfo *pRe
+@@ -10962,59 +11018,24 @@ radv_cmd_buffer_begin_rendering(struct radv_cmd_buffer *cmd_buffer, const VkRend
     if (pdev->info.gfx_level >= GFX12)
        cmd_buffer->state.dirty |= RADV_CMD_DIRTY_GFX12_HIZ_WA_STATE | RADV_CMD_DIRTY_RAST_SAMPLES_STATE;
  
@@ -114,8 +113,7 @@ index 3f73795..efb4073 100644
        return;
  
 -   radeon_check_space(device->ws, cs->b, 10);
-+   radv_emit_rendering_area(cmd_buffer);
- 
+-
 -   radeon_begin(cs);
 -   if (pdev->info.gfx_level >= GFX12) {
 -      gfx12_begin_context_regs();
@@ -151,14 +149,20 @@ index 3f73795..efb4073 100644
 -      }
 -   }
 -   radeon_end();
--
++   radv_emit_rendering_area(cmd_buffer);
+ 
 -   radv_emit_framebuffer_state(cmd_buffer);
 +   if (pRenderingInfo->flags & VK_RENDERING_RESUMING_BIT)
 +      return;
  
     radv_cmd_buffer_clear_rendering(cmd_buffer, pRenderingInfo);
  }
-@@ -13731,6 +13751,68 @@ radv_bind_graphics_shaders(struct radv_cmd_buffer *cmd_buffer)
+ 
++
+ VKAPI_ATTR void VKAPI_CALL
+ radv_CmdBeginRendering(VkCommandBuffer commandBuffer, const VkRenderingInfo *pRenderingInfo)
+ {
+@@ -13870,6 +13891,68 @@ radv_bind_graphics_shaders(struct radv_cmd_buffer *cmd_buffer)
     }
  }
  
@@ -226,8 +230,8 @@ index 3f73795..efb4073 100644
 +
  /* MUST inline this function to avoid massive perf loss in drawoverhead */
  ALWAYS_INLINE static bool
- radv_before_draw(struct radv_cmd_buffer *cmd_buffer, const struct radv_draw_info *info, uint32_t drawCount, bool dgc)
-@@ -13740,6 +13822,8 @@ radv_before_draw(struct radv_cmd_buffer *cmd_buffer, const struct radv_draw_info
+ radv_before_draw(struct radv_cmd_buffer *cmd_buffer, const struct radv_draw_info *info, uint32_t drawCount,
+@@ -13880,6 +13963,8 @@ radv_before_draw(struct radv_cmd_buffer *cmd_buffer, const struct radv_draw_info
     const bool has_prefetch = pdev->info.gfx_level >= GFX7;
     struct radv_cmd_stream *cs = cmd_buffer->cs;
  
@@ -236,7 +240,7 @@ index 3f73795..efb4073 100644
     ASSERTED const unsigned cdw_max = radeon_check_space(device->ws, cs->b, 4096 + 128 * (drawCount - 1));
  
     if (likely(!info->indirect_va)) {
-@@ -13819,6 +13903,8 @@ radv_before_taskmesh_draw(struct radv_cmd_buffer *cmd_buffer, const struct radv_
+@@ -13962,6 +14047,8 @@ radv_before_taskmesh_draw(struct radv_cmd_buffer *cmd_buffer, const struct radv_
     const struct radv_physical_device *pdev = radv_device_physical(device);
     struct radv_cmd_stream *cs = cmd_buffer->cs;
  
@@ -245,7 +249,7 @@ index 3f73795..efb4073 100644
     /* For direct draws, this makes sure we don't draw anything.
      * For indirect draws, this is necessary to prevent a GPU hang (on MEC version < 100).
      */
-@@ -14828,6 +14914,8 @@ radv_emit_rt_stack_size(struct radv_cmd_buffer *cmd_buffer)
+@@ -14977,6 +15064,8 @@ radv_emit_rt_stack_size(struct radv_cmd_buffer *cmd_buffer)
  static void
  radv_before_dispatch(struct radv_cmd_buffer *cmd_buffer, struct radv_compute_pipeline *pipeline)
  {
@@ -255,7 +259,7 @@ index 3f73795..efb4073 100644
     struct radv_cmd_stream *cs = radv_get_pm4_cs(cmd_buffer);
     const struct radv_physical_device *pdev = radv_device_physical(device);
 diff --git a/src/amd/vulkan/radv_cmd_buffer.h b/src/amd/vulkan/radv_cmd_buffer.h
-index 1781807..f908ee5 100644
+index c74da74..a39ab41 100644
 --- a/src/amd/vulkan/radv_cmd_buffer.h
 +++ b/src/amd/vulkan/radv_cmd_buffer.h
 @@ -237,6 +237,9 @@ struct radv_rendering_state {
@@ -285,3 +289,6 @@ index 632f8c9..0612d2d 100644
     void (*dump_bo_ranges)(struct radeon_winsys *ws, FILE *file);
  
     void (*dump_bo_log)(struct radeon_winsys *ws, FILE *file);
+-- 
+2.43.0
+
