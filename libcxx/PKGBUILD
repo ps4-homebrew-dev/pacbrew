@@ -1,13 +1,17 @@
 pkgname=ps4-homebrew-libcxx
-pkgver=15.0.7
+pkgver=20.1.8
 pkgrel=1
 pkgdesc='LLVM C++ Standard Library'
 arch=('any')
 url='https://libcxx.llvm.org'
 license=('Apache2')
 options=(!strip staticlibs)
-source=("https://github.com/llvm/llvm-project/releases/download/llvmorg-${pkgver}/llvm-project-${pkgver}.src.tar.xz")
-sha256sums=('8b5fcb24b4128cf04df1b0b9410ce8b1a729cb3c544e6da885d234280dedeac6')
+source=("https://github.com/llvm/llvm-project/releases/download/llvmorg-${pkgver}/llvm-project-${pkgver}.src.tar.xz"
+	'0001-filesystem-no-copy_file_range-before-FreeBSD-13.patch'
+	'0002-atomic-extern-C-around-sys-umtx.h.patch')
+sha256sums=('6898f963c8e938981e6c4a302e83ec5beb4630147c7311183cf61069af16333d'
+	    '494db037f0b9edf9b641bd67c8554cd45c19ed906b2b45d05262e7d5c2846d50'
+	    '3d48f9f47d47ba78cb0a83fac785530b77ba01827bc3a0416cae6347a48d5a8b')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
 
@@ -15,6 +19,12 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+
+    cd llvm-project-$pkgver.src
+
+    for p in "${srcdir}"/[0-9][0-9][0-9][0-9]-*.patch; do
+	patch -Np1 -i "$p"
+    done
 }
 
 build() {

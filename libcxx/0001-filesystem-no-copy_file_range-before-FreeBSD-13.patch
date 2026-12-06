@@ -1,0 +1,17 @@
+From: ps4-homebrew-dev
+Subject: [PATCH] libcxx: no copy_file_range() before FreeBSD 13
+
+The PS4 is based on FreeBSD 9, which has no copy_file_range().
+
+---
+--- a/libcxx/src/filesystem/operations.cpp
++++ b/libcxx/src/filesystem/operations.cpp
+@@ -48,7 +48,7 @@
+ #  elif _LIBCPP_HAS_MUSL_LIBC
+ #    define _LIBCPP_FILESYSTEM_USE_COPY_FILE_RANGE
+ #  endif
+-#elif defined(__FreeBSD__)
++#elif defined(__FreeBSD__) && __FreeBSD__ >= 13
+ #  define _LIBCPP_FILESYSTEM_USE_COPY_FILE_RANGE
+ #endif
+ #if __has_include(<sys/sendfile.h>)

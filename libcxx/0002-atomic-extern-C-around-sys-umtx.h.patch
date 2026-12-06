@@ -1,0 +1,19 @@
+From: ps4-homebrew-dev
+Subject: [PATCH] libcxx: make the FreeBSD 9 umtx.h usable from C++
+
+sys/umtx.h is not C++ aware and needs atomic.h included first.
+
+---
+--- a/libcxx/src/atomic.cpp
++++ b/libcxx/src/atomic.cpp
+@@ -30,7 +30,10 @@
+ #elif defined(__FreeBSD__)
+ 
+ #  include <sys/types.h>
++#  include <machine/atomic.h>
++extern "C" {
+ #  include <sys/umtx.h>
++}
+ 
+ #  define _LIBCPP_FUTEX(...) syscall(SYS_futex, __VA_ARGS__)
+ 
