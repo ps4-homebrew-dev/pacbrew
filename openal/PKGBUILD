@@ -1,13 +1,15 @@
 pkgname=ps4-homebrew-openal
 pkgver=1.25.2
-pkgrel=1
+pkgrel=2
 pkgdesc='Cross-platform 3D audio library, software implementation'
 arch=('any')
 url='https://github.com/kcat/openal-soft'
 license=('LGPL-2.0-or-later')
 options=(!strip !libtool staticlibs)
-source=("https://github.com/kcat/openal-soft/archive/refs/tags/$pkgver.tar.gz")
-sha256sums=('fb27e5839aa11f0e5b9d33756965291fad5d6909ab928ea1f796f4a1a6877894')
+source=("https://github.com/kcat/openal-soft/archive/refs/tags/$pkgver.tar.gz"
+	"0001-cmake-find-the-static-library-s-dependencies.patch")
+sha256sums=('fb27e5839aa11f0e5b9d33756965291fad5d6909ab928ea1f796f4a1a6877894'
+	    'd718a1efe208b0b4f4ed42add5787192fbfb5e822dbd2f2f1083137b00859f05')
 
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-ffmpeg' 'ps4-homebrew-libsndfile'
@@ -17,6 +19,9 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+
+    cd openal-soft-$pkgver
+    patch -Np1 -i "${srcdir}/0001-cmake-find-the-static-library-s-dependencies.patch"
 }
 
 build() {
