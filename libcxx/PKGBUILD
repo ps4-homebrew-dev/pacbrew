@@ -1,6 +1,6 @@
 pkgname=ps4-homebrew-libcxx
 pkgver=20.1.8
-pkgrel=1
+pkgrel=2
 pkgdesc='LLVM C++ Standard Library'
 arch=('any')
 url='https://libcxx.llvm.org'
@@ -52,7 +52,6 @@ build() {
 	     -DLIBCXXABI_HAS_CXA_THREAD_ATEXIT_IMPL=NO \
 	     -DLIBUNWIND_ENABLE_STATIC=YES \
 	     -DLIBUNWIND_ENABLE_THREADS=YES \
-	     -DLIBUNWIND_IS_BAREMETAL=YES \
 	     -DLIBUNWIND_ENABLE_SHARED=NO \
 	     -DLIBUNWIND_USE_COMPILER_RT=NO
     ${MAKE} -C build
