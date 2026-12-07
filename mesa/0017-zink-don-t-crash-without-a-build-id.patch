@@ -1,0 +1,39 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
+Date: Mon, 7 Dec 2026 21:00:00 +0000
+Subject: [PATCH 17/17] zink: don't crash without a build-id
+
+Where dl_iterate_phdr() exists, disk_cache_init() hashes in the
+build-id of the module, and dereferences the note even when
+build_id_find_nhdr_for_addr() finds none (the assert is compiled out).
+The PS4's modules have no build-id, so EGL crashed while creating the
+screen. Skip the build-id where there is none.
+---
+diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+--- a/src/gallium/drivers/zink/zink_screen.c
++++ b/src/gallium/drivers/zink/zink_screen.c
+@@ -315,12 +315,17 @@
+    _mesa_blake3_init(&ctx);
+ 
+ #if HAVE_BUILD_ID
+-   /* Hash in the zink driver build. */
++   /* Hash in the zink driver build, where it has a build-id: the PS4's modules
++    * have none. The pipeline cache UUID below still changes with the build of
++    * the Vulkan driver.
++    */
+    const struct build_id_note *note =
+        build_id_find_nhdr_for_addr(disk_cache_init);
+-   unsigned build_id_len = build_id_length(note);
+-   assert(note && build_id_len <= BUILD_ID_EXPECTED_HASH_LENGTH);
+-   _mesa_blake3_update(&ctx, build_id_data(note), build_id_len);
++   if (note) {
++      unsigned build_id_len = build_id_length(note);
++      assert(build_id_len <= BUILD_ID_EXPECTED_HASH_LENGTH);
++      _mesa_blake3_update(&ctx, build_id_data(note), build_id_len);
++   }
+ #endif
+ 
+    /* Hash in the Vulkan pipeline cache UUID to identify the combination of
+-- 
+2.43.0
+
