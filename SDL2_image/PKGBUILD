@@ -1,13 +1,15 @@
 pkgname=ps4-homebrew-sdl2_image
 pkgver=2.8.12
-pkgrel=1
+pkgrel=2
 pkgdesc='SDL2 image loading library.'
 arch=('any')
 url='https://libsdl.org/projects/SDL_image'
 license=('zlib')
 options=(!strip !libtool staticlibs)
-source=("https://github.com/libsdl-org/SDL_image/releases/download/release-${pkgver}/SDL2_image-${pkgver}.tar.gz")
-sha256sums=('393f5efb50536ec13ca4f4affb69cc9966d3c3f969e6c5e701faddf9f9785381')
+source=("https://github.com/libsdl-org/SDL_image/releases/download/release-${pkgver}/SDL2_image-${pkgver}.tar.gz"
+	"0001-cmake-without-the-shared-library-SDL2_image-SDL2_image-is-the-static-one.patch")
+sha256sums=('393f5efb50536ec13ca4f4affb69cc9966d3c3f969e6c5e701faddf9f9785381'
+	    '6a255ce2d4fc660127d0f4d723b0d9fb4ff780fc2d39ed1f237c1641925446a0')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-openlibm')
 depends=('ps4-homebrew-sdl2'
@@ -19,6 +21,9 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+
+    cd SDL2_image-$pkgver
+    patch -Np1 -i "${srcdir}/0001-cmake-without-the-shared-library-SDL2_image-SDL2_image-is-the-static-one.patch"
 }
 
 build() {
@@ -36,13 +41,4 @@ package() {
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
     ${MAKE} install
-
-    # Autotools builds with --disable-shared only define SDL2_image::SDL2_image-static.
-    # Provide SDL2_image::SDL2_image too, like SDL2's own config does for static-only builds.
-    cat >> "${DESTDIR}/usr/lib/cmake/SDL2_image/sdl2_image-config.cmake" <<'CMAKE_EOF'
-
-if(TARGET SDL2_image::SDL2_image-static AND NOT TARGET SDL2_image::SDL2_image)
-  add_library(SDL2_image::SDL2_image ALIAS SDL2_image::SDL2_image-static)
-endif()
-CMAKE_EOF
 }

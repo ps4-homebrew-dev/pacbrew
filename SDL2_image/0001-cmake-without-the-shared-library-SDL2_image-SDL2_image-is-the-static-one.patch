@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
+Date: Mon, 7 Dec 2026 22:00:00 +0000
+Subject: [PATCH] cmake: without the shared library, SDL2_image::SDL2_image is
+ the static one
+
+The config that configure installs always defined SDL2_image::SDL2_image
+as an imported shared library, which a --disable-shared build doesn't
+have: linking to it failed on the missing .so. Define it only where the
+shared library is, and otherwise make it an alias of
+SDL2_image::SDL2_image-static, as SDL2's config does.
+---
+ sdl2_image-config.cmake.in | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/sdl2_image-config.cmake.in b/sdl2_image-config.cmake.in
+--- a/sdl2_image-config.cmake.in
++++ b/sdl2_image-config.cmake.in
+@@ -88,7 +88,9 @@
+ 
+ include(CMakeFindDependencyMacro)
+ 
+-if(NOT TARGET SDL2_image::SDL2_image)
++# Only where the shared library was built: configure --disable-shared
++# installs the static one alone.
++if(NOT TARGET SDL2_image::SDL2_image AND (WIN32 OR EXISTS "${_sdl2image_libdir}/${CMAKE_SHARED_LIBRARY_PREFIX}SDL2_image${CMAKE_SHARED_LIBRARY_SUFFIX}"))
+     add_library(SDL2_image::SDL2_image SHARED IMPORTED)
+     set_target_properties(SDL2_image::SDL2_image
+         PROPERTIES
+@@ -121,6 +123,12 @@
+     )
+ endif()
+ 
++# Without the shared library, SDL2_image::SDL2_image is the static one, as in
++# SDL2's config.
++if(NOT TARGET SDL2_image::SDL2_image)
++    add_library(SDL2_image::SDL2_image ALIAS SDL2_image::SDL2_image-static)
++endif()
++
+ unset(_sdl2image_extra_static_libraries)
+ unset(_sdl2image_bindir)
+ unset(_sdl2image_libdir)
+-- 
+2.43.0
+
