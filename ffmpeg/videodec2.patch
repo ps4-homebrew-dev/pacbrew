@@ -1,5 +1,5 @@
 diff --git a/configure b/configure
-index f5e1fbb..39e8723 100755
+index f5e1fbb..e3eeb2f 100755
 --- a/configure
 +++ b/configure
 @@ -368,6 +368,7 @@ External library support:
@@ -23,7 +23,7 @@ index f5e1fbb..39e8723 100755
  h264_vulkan_encoder_select="atsc_a53 cbs_h264 vulkan_encode"
  h264_v4l2m2m_decoder_deps="v4l2_m2m h264_v4l2_m2m"
 +h264_videodec2_decoder_deps="videodec2"
-+h264_videodec2_decoder_select="h264_mp4toannexb_bsf h264parse"
++h264_videodec2_decoder_select="h264_mp4toannexb_bsf h264parse h264_sei"
  h264_v4l2m2m_decoder_select="h264_mp4toannexb_bsf"
  h264_v4l2m2m_encoder_deps="v4l2_m2m h264_v4l2_m2m"
  hevc_amf_encoder_deps="amf"
@@ -32,7 +32,7 @@ index f5e1fbb..39e8723 100755
  hevc_vulkan_encoder_select="atsc_a53 cbs_h265 vulkan_encode"
  hevc_v4l2m2m_decoder_deps="v4l2_m2m hevc_v4l2_m2m"
 +hevc_videodec2_decoder_deps="videodec2"
-+hevc_videodec2_decoder_select="hevc_mp4toannexb_bsf hevcparse"
++hevc_videodec2_decoder_select="hevc_mp4toannexb_bsf hevcparse hevc_sei"
  hevc_v4l2m2m_decoder_select="hevc_mp4toannexb_bsf"
  hevc_v4l2m2m_encoder_deps="v4l2_m2m hevc_v4l2_m2m"
  mjpeg_cuvid_decoder_deps="cuvid"
@@ -89,10 +89,10 @@ index b12dcc4..e962676 100644
  extern const FFCodec ff_libkvazaar_encoder;
 diff --git a/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
 new file mode 100644
-index 0000000..18896aa
+index 0000000..a1f3baa
 --- /dev/null
 +++ b/libavcodec/videodec2dec.c
-@@ -0,0 +1,2242 @@
+@@ -0,0 +1,2329 @@
 +/*
 + * PlayStation 4/5 hardware video decoder (libSceVideodec2)
 + *
@@ -165,7 +165,10 @@ index 0000000..18896aa
 +#include "codec_internal.h"
 +#include "decode.h"
 +#include "defs.h"
++#include "get_bits.h"
 +#include "h2645_parse.h"
++#include "h2645_sei.h"
++#include "h2645_vui.h"
 +#include "h264_ps.h"
 +#include "hevc/hevc.h"
 +#include "hevc/ps.h"
@@ -496,6 +499,10 @@ index 0000000..18896aa
 +    H2645Packet    h2645;
 +    H264ParamSets  h264_ps;
 +    HEVCParamSets  hevc_ps;
++    /* the stream's HDR metadata: the latest mastering display colour volume
++     * and content light level SEI messages, which hold for the pictures that
++     * come out after them (they come with each IRAP) */
++    H2645SEI       hdr_sei;
 +    uint8_t       *last_ps;       /* parameter set NAL units last parsed */
 +    int            last_ps_size;
 +    char           stream_desc[160];
@@ -634,6 +641,7 @@ index 0000000..18896aa
 +    VD2Context *s = avctx->priv_data;
 +
 +    vd2_release_hw(s);
++    ff_h2645_sei_reset(&s->hdr_sei);
 +    ff_h2645_packet_uninit(&s->h2645);
 +    ff_h264_ps_uninit(&s->h264_ps);
 +    ff_hevc_ps_uninit(&s->hevc_ps);
@@ -1025,6 +1033,21 @@ index 0000000..18896aa
 +/* Stream parameters from the SPS                                           */
 +/* ------------------------------------------------------------------------ */
 +
++/* The colour description of an SPS's VUI, as the decoders do; without one,
++ * the container's stays. */
++static void vd2_export_vui(AVCodecContext *avctx, const H2645VUI *vui)
++{
++    if (vui->video_signal_type_present_flag)
++        avctx->color_range = vui->video_full_range_flag ? AVCOL_RANGE_JPEG : AVCOL_RANGE_MPEG;
++    if (vui->colour_description_present_flag) {
++        avctx->color_primaries = vui->colour_primaries;
++        avctx->color_trc       = vui->transfer_characteristics;
++        avctx->colorspace      = vui->matrix_coeffs;
++    }
++    if (vui->chroma_loc_info_present_flag)
++        avctx->chroma_sample_location = vui->chroma_location;
++}
++
 +static const int vd2_h264_max_dpb_mbs[][2] = {
 +    { 10, 396 }, { 11, 900 }, { 12, 2376 }, { 13, 2376 }, { 20, 2376 },
 +    { 21, 4752 }, { 22, 8100 }, { 30, 8100 }, { 31, 18000 }, { 32, 20480 },
@@ -1063,6 +1086,7 @@ index 0000000..18896aa
 +             sps->mb_aff ? " (MBAFF)" : "", sps->bit_depth_luma,
 +             sps->chroma_format_idc == 1 ? "4:2:0" : "not 4:2:0",
 +             sps->ref_frame_count, dpb);
++    vd2_export_vui(avctx, &sps->vui);
 +    if (sps->bit_depth_luma != 8 || sps->chroma_format_idc != 1) {
 +        av_log(avctx, AV_LOG_WARNING, "unsupported by the hardware: %s\n",
 +               s->stream_desc);
@@ -1086,6 +1110,7 @@ index 0000000..18896aa
 +             "HEVC profile %d level %d, %dx%d, %d-bit, chroma format %d, DPB %d",
 +             sps->ptl.general_ptl.profile_idc, sps->ptl.general_ptl.level_idc,
 +             sps->width, sps->height, sps->bit_depth, sps->chroma_format_idc, dpb);
++    vd2_export_vui(avctx, &sps->vui.common);
 +    if ((sps->bit_depth != 8 && sps->bit_depth != 10) ||
 +        sps->chroma_format_idc != 1) {
 +        av_log(avctx, AV_LOG_WARNING, "unsupported by the hardware: %s\n",
@@ -1614,6 +1639,17 @@ index 0000000..18896aa
 +        goto done;
 +    vd2_copy_sw(avctx, frame, luma, chroma, pitch, w, h);
 +
++    /* HDR metadata, where the container gave none */
++    if (s->hdr_sei.mastering_display.present || s->hdr_sei.content_light.present) {
++        H2645SEI hdr = { 0 };
++        hdr.mastering_display = s->hdr_sei.mastering_display;
++        hdr.content_light     = s->hdr_sei.content_light;
++        ret = ff_h2645_sei_to_frame(frame, &hdr, avctx->codec_id, avctx, NULL,
++                                    ten_bit ? 10 : 8, ten_bit ? 10 : 8, 0);
++        if (ret < 0)
++            goto done;
++    }
++
 +    frame->pts      = vd2_picture_pts(avctx, s, out);
 +    if (frame->pts != AV_NOPTS_VALUE)
 +        s->last_pts = frame->pts;
@@ -1919,6 +1955,55 @@ index 0000000..18896aa
 +/* Inspect an access unit: does it carry parameter sets, can decoding start
 + * here, is it a RASL picture (HEVC, undecodable after a resync), is it a
 + * field (H.264, see vd2_h264_field). */
++/* The mastering display colour volume and content light level messages of
++ * a prefix SEI NAL unit, into s->hdr_sei; the others are left alone. */
++static void vd2_parse_hdr_sei(AVCodecContext *avctx, const VD2Nal *nal)
++{
++    VD2Context *s = avctx->priv_data;
++    const int header = avctx->codec_id == AV_CODEC_ID_H264 ? 1 : 2;
++    uint8_t rbsp[1024 + AV_INPUT_BUFFER_PADDING_SIZE];
++    int n = 0, zeros = 0, pos;
++
++    /* the payload without emulation prevention bytes; HDR metadata comes in
++     * the first few dozen bytes */
++    for (int i = header; i < nal->size && n < 1024; i++) {
++        if (zeros >= 2 && nal->data[i] == 3) {
++            zeros = 0;
++            continue;
++        }
++        zeros = nal->data[i] ? 0 : zeros + 1;
++        rbsp[n++] = nal->data[i];
++    }
++    memset(rbsp + n, 0, AV_INPUT_BUFFER_PADDING_SIZE);
++
++    pos = 0;
++    while (n - pos > 2) {
++        unsigned type = 0, size = 0;
++        while (pos < n && rbsp[pos] == 0xff)
++            type += rbsp[pos++];
++        if (pos >= n)
++            break;
++        type += rbsp[pos++];
++        while (pos < n && rbsp[pos] == 0xff)
++            size += rbsp[pos++];
++        if (pos >= n)
++            break;
++        size += rbsp[pos++];
++        if (size > n - pos)
++            break;
++        if (type == SEI_TYPE_MASTERING_DISPLAY_COLOUR_VOLUME ||
++            type == SEI_TYPE_CONTENT_LIGHT_LEVEL_INFO) {
++            GetBitContext gb;
++            GetByteContext gbyte;
++            if (init_get_bits8(&gb, rbsp + pos, size) >= 0) {
++                bytestream2_init(&gbyte, rbsp + pos, size);
++                ff_h2645_sei_message_decode(&s->hdr_sei, type, avctx->codec_id, &gb, &gbyte, avctx);
++            }
++        }
++        pos += size;
++    }
++}
++
 +static void vd2_scan_au(AVCodecContext *avctx, const uint8_t *data, int size,
 +                        int *has_sps, int *is_start, int *is_rasl, int *has_vcl,
 +                        int *field, unsigned *frame_num)
@@ -1933,6 +2018,8 @@ index 0000000..18896aa
 +        int type = vd2_nal_type(avctx, &nal);
 +        if (type == (avctx->codec_id == AV_CODEC_ID_H264 ? 7 : HEVC_NAL_SPS))
 +            *has_sps = 1;
++        if (type == (avctx->codec_id == AV_CODEC_ID_H264 ? H264_NAL_SEI : HEVC_NAL_SEI_PREFIX))
++            vd2_parse_hdr_sei(avctx, &nal);
 +        if (vd2_nal_is_vcl(avctx, type)) {
 +            /* the first slice decides */
 +            *has_vcl  = 1;
