@@ -1,0 +1,364 @@
+From dc719f223087a694ba4bc7750c5419ac09c4fc3d Mon Sep 17 00:00:00 2001
+From: Claude <noreply@anthropic.com>
+Date: Tue, 8 Dec 2026 08:18:19 +0000
+Subject: [PATCH 18/19] wsi/videoout: 10-bit and HDR10 framebuffers
+
+VideoOut scans out 10-bit framebuffers, sRGB-encoded (SDR) or in HDR10:
+BT.2020 primaries with the SMPTE ST 2084 curve. Offer
+VK_FORMAT_A2R10G10B10_UNORM_PACK32 in VK_COLOR_SPACE_SRGB_NONLINEAR_KHR,
+and in VK_COLOR_SPACE_HDR10_ST2084_EXT where the instance has
+VK_EXT_swapchain_colorspace and the screen takes HDR10
+(sceVideoOutGetDeviceCapabilityInfo_; VIDEOOUT_HDR=0 or 1 overrides it).
+
+The framebuffers are still registered once, in the first swapchain's
+format. A swapchain in another format changes the registered buffers'
+(sceVideoOutSubmitChangeBufferAttribute): every format is 4 bytes a
+pixel, so the layout stays the same. A swapchain in HDR10 switches the
+output to BT2020_PQ colorimetry (sceVideoOutConfigureOutputMode_), and
+the next one in SDR back to what the system chooses.
+
+A swapchain retires the one presenting even if it isn't its
+oldSwapchain: there is one display, and an EGL surface in another color
+space has a swapchain of its own.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
+Claude-Session: https://claude.ai/code/session_01EVpxQi7tiQtbRyiM8DJ7wi
+---
+ include/ps4_sce.h                    |  40 ++++++
+ src/vulkan/wsi/wsi_common_videoout.c | 177 +++++++++++++++++++++++----
+ 2 files changed, 192 insertions(+), 25 deletions(-)
+
+diff --git a/include/ps4_sce.h b/include/ps4_sce.h
+index 7b3ff34..d091768 100644
+--- a/include/ps4_sce.h
++++ b/include/ps4_sce.h
+@@ -71,6 +71,10 @@ int32_t sceKernelIsNeoMode(void);
+ #define PS4_VIDEO_OUT_USER_SYSTEM 0xff
+ #define PS4_VIDEO_OUT_BUS_MAIN 0
+ #define PS4_VIDEO_OUT_PIXEL_FORMAT_A8R8G8B8_SRGB 0x80000000u
++/* 10 bits per component, sRGB-encoded (SDR) or BT.2020 primaries with the
++ * SMPTE ST 2084 (PQ) curve (HDR10). */
++#define PS4_VIDEO_OUT_PIXEL_FORMAT_A2R10G10B10_SRGB 0x88000000u
++#define PS4_VIDEO_OUT_PIXEL_FORMAT_A2R10G10B10_BT2020_PQ 0x88740000u
+ #define PS4_VIDEO_OUT_TILING_MODE_TILE 0u
+ #define PS4_VIDEO_OUT_TILING_MODE_LINEAR 1u
+ #define PS4_VIDEO_OUT_ASPECT_RATIO_16_9 0u
+@@ -124,6 +128,42 @@ int32_t sceVideoOutSubmitFlip(int32_t handle, int32_t buffer_index, uint32_t fli
+ int32_t sceVideoOutGetFlipStatus(int32_t handle, struct ps4_video_out_flip_status *status);
+ int32_t sceVideoOutWaitVblank(int32_t handle);
+ 
++/* Takes effect with the next flip of a buffer of the attribute's group. */
++int32_t sceVideoOutSubmitChangeBufferAttribute(int32_t handle, int32_t attribute_index,
++                                               const struct ps4_video_out_buffer_attribute *attribute);
++
++/* What the screen VideoOut drives takes. The function takes the size of the
++ * structure, which is 8 bytes. */
++#define PS4_VIDEO_OUT_DEVICE_CAPABILITY_BT2020_PQ 0x80u
++
++struct ps4_video_out_device_capability_info {
++   uint64_t capability;
++};
++
++int32_t sceVideoOutGetDeviceCapabilityInfo_(int32_t handle, struct ps4_video_out_device_capability_info *info,
++                                            size_t size);
++
++/* The output mode: sceVideoOutModeSetAny_() sets every field to "any" (0xff),
++ * and sceVideoOutConfigureOutputMode_() switches to the mode. A colorimetry of
++ * BT2020_PQ asks the screen for HDR10, ANY for what the system chooses. */
++#define PS4_VIDEO_OUT_COLORIMETRY_BT2020_PQ 12u
++#define PS4_VIDEO_OUT_COLORIMETRY_ANY 0xffu
++
++struct ps4_video_out_mode {
++   uint32_t size;
++   uint8_t encoding;
++   uint8_t range;
++   uint8_t colorimetry;
++   uint8_t depth;
++   uint64_t refresh_rate;
++   uint64_t resolution;
++   uint8_t reserved[8];
++};
++
++void sceVideoOutModeSetAny_(struct ps4_video_out_mode *mode, size_t size);
++int32_t sceVideoOutConfigureOutputMode_(int32_t handle, uint32_t reserved, const struct ps4_video_out_mode *mode,
++                                        const void *options, size_t mode_size, size_t options_size);
++
+ #ifdef __cplusplus
+ }
+ #endif
+diff --git a/src/vulkan/wsi/wsi_common_videoout.c b/src/vulkan/wsi/wsi_common_videoout.c
+index c3dc069..a8bc947 100644
+--- a/src/vulkan/wsi/wsi_common_videoout.c
++++ b/src/vulkan/wsi/wsi_common_videoout.c
+@@ -25,6 +25,15 @@
+  *
+  * A present waits for its fence on a thread and flips at the next vblank; FIFO
+  * is the only present mode.
++ *
++ * The framebuffers hold 8 or 10 bits per component, sRGB-encoded, or 10 bits
++ * per component in HDR10 (BT.2020 primaries and the PQ curve) where the screen
++ * takes it. They are registered once, in the first swapchain's format; a
++ * swapchain in another one changes the format of the registered buffers, and
++ * one in HDR10 switches the output to HDR10 (and one in SDR back). The images
++ * are 4 bytes a pixel in each format, so their layout stays the same.
++ * VIDEOOUT_HDR=0 or 1 in the environment overrides whether the screen is
++ * taken to take HDR10.
+  */
+ 
+ #include <assert.h>
+@@ -78,8 +87,13 @@ struct wsi_videoout_output {
+    uint8_t *buffers;
+    /* With the tiled copy: the images' memory, one per framebuffer. */
+    uint8_t *render;
+-   /* The pitch in pixels the framebuffers were registered with, or 0. */
++   /* The pitch in pixels the framebuffers were registered with, or 0; their
++    * attribute group, and the pixel format it has. */
+    uint32_t registered_pitch;
++   int32_t attribute_index;
++   uint32_t pixel_format;
++   /* The colorimetry the output mode was configured with, or 0 if it wasn't. */
++   uint32_t colorimetry;
+    /* The argument of the latest flip; each flip's is one more. */
+    int64_t flip_argument;
+    struct {
+@@ -309,36 +323,107 @@ videoout_alloc_buffers_locked(void)
+    return VK_SUCCESS;
+ }
+ 
+-/* Registers the framebuffers, once per process, with the images' pitch. */
++/* Registers the framebuffers, once per process, with the images' pitch, in
++ * the pixel format; or, registered in another one, changes theirs to it. */
+ static VkResult
+-videoout_register_pitch_locked(uint32_t pitch_pixels)
++videoout_register_pitch_locked(uint32_t pitch_pixels, uint32_t pixel_format)
+ {
+    struct wsi_videoout_output *out = &videoout_output;
+-   if (out->registered_pitch)
+-      return out->registered_pitch == pitch_pixels ? VK_SUCCESS : VK_ERROR_INITIALIZATION_FAILED;
++   if (out->registered_pitch && out->registered_pitch != pitch_pixels)
++      return VK_ERROR_INITIALIZATION_FAILED;
++   if (out->registered_pitch && out->pixel_format == pixel_format)
++      return VK_SUCCESS;
+ 
+-   int result = sceVideoOutSetFlipRate(out->handle, 0);
+    struct ps4_video_out_buffer_attribute attribute;
+    const uint32_t tiling = videoout_linear() && !videoout_tiled_copy() ? PS4_VIDEO_OUT_TILING_MODE_LINEAR
+                                                                       : PS4_VIDEO_OUT_TILING_MODE_TILE;
+-   sceVideoOutSetBufferAttribute(&attribute, PS4_VIDEO_OUT_PIXEL_FORMAT_A8R8G8B8_SRGB, tiling,
+-                                 PS4_VIDEO_OUT_ASPECT_RATIO_16_9, videoout_extent().width,
+-                                 videoout_extent().height, pitch_pixels);
++   sceVideoOutSetBufferAttribute(&attribute, pixel_format, tiling, PS4_VIDEO_OUT_ASPECT_RATIO_16_9,
++                                 videoout_extent().width, videoout_extent().height, pitch_pixels);
++
++   if (out->registered_pitch) {
++      const int result = sceVideoOutSubmitChangeBufferAttribute(out->handle, out->attribute_index, &attribute);
++      if (result < 0) {
++         fprintf(stderr, "wsi/videoout: the framebuffers' format did not change from 0x%08x to 0x%08x: 0x%08x\n",
++                 out->pixel_format, pixel_format, (unsigned)result);
++         return VK_ERROR_INITIALIZATION_FAILED;
++      }
++      out->pixel_format = pixel_format;
++      return VK_SUCCESS;
++   }
++
++   int result = sceVideoOutSetFlipRate(out->handle, 0);
+    void *addresses[VIDEOOUT_BUFFERS];
+    for (uint32_t i = 0; i < VIDEOOUT_BUFFERS; i++)
+       addresses[i] = out->buffers + i * videoout_buffer_bytes();
+    if (result == 0)
+       result = sceVideoOutRegisterBuffers(out->handle, 0, addresses, VIDEOOUT_BUFFERS, &attribute);
+    if (result < 0) {
+-      fprintf(stderr, "wsi/videoout: the %ux%u %s framebuffers of pitch %u were not registered: 0x%08x\n",
++      fprintf(stderr, "wsi/videoout: the %ux%u %s framebuffers of pitch %u in format 0x%08x were not registered: 0x%08x\n",
+               videoout_extent().width, videoout_extent().height,
+-              tiling == PS4_VIDEO_OUT_TILING_MODE_LINEAR ? "linear" : "tiled", pitch_pixels, (unsigned)result);
++              tiling == PS4_VIDEO_OUT_TILING_MODE_LINEAR ? "linear" : "tiled", pitch_pixels, pixel_format,
++              (unsigned)result);
+       return VK_ERROR_INITIALIZATION_FAILED;
+    }
+    out->registered_pitch = pitch_pixels;
++   out->attribute_index = result;
++   out->pixel_format = pixel_format;
+    return VK_SUCCESS;
+ }
+ 
++/* Whether the screen takes HDR10 now. */
++static bool
++videoout_hdr_supported_locked(void)
++{
++   struct wsi_videoout_output *out = &videoout_output;
++   const char *forced = getenv("VIDEOOUT_HDR");
++   if (forced)
++      return strcmp(forced, "0") != 0;
++   if (!videoout_open_locked())
++      return false;
++
++   struct ps4_video_out_device_capability_info info = {0};
++   const int result = sceVideoOutGetDeviceCapabilityInfo_(out->handle, &info, sizeof(info));
++   if (result != 0) {
++      fprintf(stderr, "wsi/videoout: sceVideoOutGetDeviceCapabilityInfo_ failed: 0x%08x\n", (unsigned)result);
++      return false;
++   }
++   return (info.capability & PS4_VIDEO_OUT_DEVICE_CAPABILITY_BT2020_PQ) != 0;
++}
++
++static bool
++videoout_hdr_supported(void)
++{
++   struct wsi_videoout_output *out = &videoout_output;
++   call_once(&videoout_once, videoout_output_init_once);
++   mtx_lock(&out->lock);
++   const bool supported = videoout_hdr_supported_locked();
++   mtx_unlock(&out->lock);
++   return supported;
++}
++
++/* Switches the output to HDR10, or back to what the system chooses. An
++ * output that was never switched stays as it is for SDR. */
++static void
++videoout_set_hdr_locked(bool hdr)
++{
++   struct wsi_videoout_output *out = &videoout_output;
++   const uint32_t colorimetry = hdr ? PS4_VIDEO_OUT_COLORIMETRY_BT2020_PQ : PS4_VIDEO_OUT_COLORIMETRY_ANY;
++   if (out->colorimetry == colorimetry || (!out->colorimetry && !hdr))
++      return;
++
++   struct ps4_video_out_mode mode;
++   sceVideoOutModeSetAny_(&mode, sizeof(mode));
++   mode.colorimetry = colorimetry;
++   const int result = sceVideoOutConfigureOutputMode_(out->handle, 0, &mode, NULL, sizeof(mode), 0);
++   if (result < 0) {
++      fprintf(stderr, "wsi/videoout: the output did not switch to %s: 0x%08x\n", hdr ? "HDR10" : "SDR",
++              (unsigned)result);
++      return;
++   }
++   fprintf(stderr, "wsi/videoout: output in %s\n", hdr ? "HDR10" : "SDR");
++   out->colorimetry = colorimetry;
++}
++
+ static int64_t
+ videoout_shown_argument_locked(void)
+ {
+@@ -628,22 +713,53 @@ videoout_surface_get_capabilities2(VkIcdSurfaceBase *icd_surface, struct wsi_dev
+    return VK_SUCCESS;
+ }
+ 
+-static const VkFormat videoout_formats[] = {
+-   VK_FORMAT_B8G8R8A8_UNORM,
+-   VK_FORMAT_B8G8R8A8_SRGB,
++/* The surface formats, and the pixel formats VideoOut scans them out in. */
++static const struct {
++   VkSurfaceFormatKHR surface_format;
++   uint32_t pixel_format;
++} videoout_formats[] = {
++   {{VK_FORMAT_B8G8R8A8_UNORM, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}, PS4_VIDEO_OUT_PIXEL_FORMAT_A8R8G8B8_SRGB},
++   {{VK_FORMAT_B8G8R8A8_SRGB, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR}, PS4_VIDEO_OUT_PIXEL_FORMAT_A8R8G8B8_SRGB},
++   {{VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_COLOR_SPACE_SRGB_NONLINEAR_KHR},
++    PS4_VIDEO_OUT_PIXEL_FORMAT_A2R10G10B10_SRGB},
++   {{VK_FORMAT_A2R10G10B10_UNORM_PACK32, VK_COLOR_SPACE_HDR10_ST2084_EXT},
++    PS4_VIDEO_OUT_PIXEL_FORMAT_A2R10G10B10_BT2020_PQ},
+ };
+ 
++/* The pixel format of a surface format, or 0. */
++static uint32_t
++videoout_pixel_format(VkFormat format, VkColorSpaceKHR color_space)
++{
++   for (unsigned i = 0; i < ARRAY_SIZE(videoout_formats); i++) {
++      if (videoout_formats[i].surface_format.format == format &&
++          videoout_formats[i].surface_format.colorSpace == color_space)
++         return videoout_formats[i].pixel_format;
++   }
++   return 0;
++}
++
++/* Whether the surface offers the format: HDR10 only with
++ * VK_EXT_swapchain_colorspace, where the screen takes it. */
++static bool
++videoout_offers_format(struct wsi_device *wsi_device, unsigned i, bool hdr)
++{
++   VK_FROM_HANDLE(vk_physical_device, pdev, wsi_device->pdevice);
++   if (videoout_formats[i].surface_format.colorSpace == VK_COLOR_SPACE_SRGB_NONLINEAR_KHR)
++      return true;
++   return hdr && pdev->instance->enabled_extensions.EXT_swapchain_colorspace;
++}
++
+ static VkResult
+ videoout_surface_get_formats(VkIcdSurfaceBase *surface, struct wsi_device *wsi_device, uint32_t *pSurfaceFormatCount,
+                              VkSurfaceFormatKHR *pSurfaceFormats)
+ {
+    VK_OUTARRAY_MAKE_TYPED(VkSurfaceFormatKHR, out, pSurfaceFormats, pSurfaceFormatCount);
++   const bool hdr = videoout_hdr_supported();
+    for (unsigned i = 0; i < ARRAY_SIZE(videoout_formats); i++) {
++      if (!videoout_offers_format(wsi_device, i, hdr))
++         continue;
+       vk_outarray_append_typed(VkSurfaceFormatKHR, &out, f)
+-      {
+-         f->format = videoout_formats[i];
+-         f->colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
+-      }
++         *f = videoout_formats[i].surface_format;
+    }
+    return vk_outarray_status(&out);
+ }
+@@ -653,12 +769,14 @@ videoout_surface_get_formats2(VkIcdSurfaceBase *surface, struct wsi_device *wsi_
+                               uint32_t *pSurfaceFormatCount, VkSurfaceFormat2KHR *pSurfaceFormats)
+ {
+    VK_OUTARRAY_MAKE_TYPED(VkSurfaceFormat2KHR, out, pSurfaceFormats, pSurfaceFormatCount);
++   const bool hdr = videoout_hdr_supported();
+    for (unsigned i = 0; i < ARRAY_SIZE(videoout_formats); i++) {
++      if (!videoout_offers_format(wsi_device, i, hdr))
++         continue;
+       vk_outarray_append_typed(VkSurfaceFormat2KHR, &out, f)
+       {
+          assert(f->sType == VK_STRUCTURE_TYPE_SURFACE_FORMAT_2_KHR);
+-         f->surfaceFormat.format = videoout_formats[i];
+-         f->surfaceFormat.colorSpace = VK_COLOR_SPACE_SRGB_NONLINEAR_KHR;
++         f->surfaceFormat = videoout_formats[i].surface_format;
+       }
+    }
+    return vk_outarray_status(&out);
+@@ -1196,16 +1314,23 @@ videoout_surface_create_swapchain(VkIcdSurfaceBase *icd_surface, VkDevice device
+    struct wsi_videoout_output *out = &videoout_output;
+ 
+    assert(pCreateInfo->sType == VK_STRUCTURE_TYPE_SWAPCHAIN_CREATE_INFO_KHR);
++   const uint32_t pixel_format = videoout_pixel_format(pCreateInfo->imageFormat, pCreateInfo->imageColorSpace);
++   if (!pixel_format) {
++      fprintf(stderr, "wsi/videoout: no swapchains in format %d, color space %d\n", pCreateInfo->imageFormat,
++              pCreateInfo->imageColorSpace);
++      return VK_ERROR_INITIALIZATION_FAILED;
++   }
++   const bool hdr = pCreateInfo->imageColorSpace == VK_COLOR_SPACE_HDR10_ST2084_EXT;
+    if (pCreateInfo->imageExtent.width != videoout_extent().width ||
+        pCreateInfo->imageExtent.height != videoout_extent().height ||
+        pCreateInfo->minImageCount > VIDEOOUT_BUFFERS || !wsi_device->GetMemoryHostPointerPropertiesEXT)
+       return VK_ERROR_INITIALIZATION_FAILED;
+ 
++   /* There is one display: a swapchain retires the one presenting, whether
++    * or not it is its oldSwapchain (an EGL surface in another color space has
++    * a swapchain of its own, and the old surface's may still be around). */
+    mtx_lock(&out->lock);
+    VkResult result = videoout_alloc_buffers_locked();
+-   if (result == VK_SUCCESS && out->current && out->current != (struct wsi_videoout_swapchain *)
+-                                                 wsi_swapchain_from_handle(pCreateInfo->oldSwapchain))
+-      result = VK_ERROR_NATIVE_WINDOW_IN_USE_KHR;
+    mtx_unlock(&out->lock);
+    if (result != VK_SUCCESS)
+       return result;
+@@ -1264,10 +1389,12 @@ videoout_surface_create_swapchain(VkIcdSurfaceBase *icd_surface, VkDevice device
+    result = layout.offset == 0 && layout.rowPitch % 4 == 0 ? VK_SUCCESS : VK_ERROR_INITIALIZATION_FAILED;
+    if (result == VK_SUCCESS) {
+       mtx_lock(&out->lock);
++      /* The output first, so the screen shows HDR10 framebuffers as such. */
++      videoout_set_hdr_locked(hdr);
+       /* With the tiled copy, the framebuffers' pitch is the tiling's, the
+        * images' their own. */
+-      result = videoout_register_pitch_locked(image_params.tiled_copy ? videoout_tiled_pitch()
+-                                                                      : (uint32_t)(layout.rowPitch / 4));
++      result = videoout_register_pitch_locked(
++         image_params.tiled_copy ? videoout_tiled_pitch() : (uint32_t)(layout.rowPitch / 4), pixel_format);
+       mtx_unlock(&out->lock);
+    } else {
+       fprintf(stderr, "wsi/videoout: the images lie at %" PRIu64 " with a pitch of %" PRIu64 " bytes\n",
+-- 
+2.43.0
+
