@@ -89,10 +89,10 @@ index b12dcc4..e962676 100644
  extern const FFCodec ff_libkvazaar_encoder;
 diff --git a/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
 new file mode 100644
-index 0000000..a1f3baa
+index 0000000..a09814e
 --- /dev/null
 +++ b/libavcodec/videodec2dec.c
-@@ -0,0 +1,2329 @@
+@@ -0,0 +1,2354 @@
 +/*
 + * PlayStation 4/5 hardware video decoder (libSceVideodec2)
 + *
@@ -438,6 +438,7 @@ index 0000000..a1f3baa
 +    int uhd;
 +    int level;         /* stream level_idc, 0 if unknown */
 +    int dpb;           /* reference/reorder pictures, 0 if unknown */
++    AVRational fps;    /* frame rate from the SPS's VUI, 0/0 if unknown */
 +} VD2Params;
 +
 +typedef struct VD2Context {
@@ -1077,6 +1078,10 @@ index 0000000..a1f3baa
 +    p->level      = sps->level_idc;
 +    p->uhd        = sps->mb_width * 16 > 1920 || sps->mb_height * 16 > 1088;
 +    p->dpb        = dpb;
++    /* a tick is a field */
++    p->fps        = sps->timing_info_present_flag && sps->num_units_in_tick
++                    ? av_make_q(sps->time_scale, 2 * sps->num_units_in_tick)
++                    : (AVRational){ 0, 0 };
 +    snprintf(s->stream_desc, sizeof(s->stream_desc),
 +             "H.264 profile %d level %d, %dx%d coded, %s%s, %d-bit %s, %d ref "
 +             "frames, DPB %d",
@@ -1232,6 +1237,20 @@ index 0000000..a1f3baa
 +    return size > 0;
 +}
 +
++/* Whether the stream is H.264 beyond 1080p at more than 30 frames a
++ * second, which the consoles' H.264 decoder doesn't keep up with (4K at
++ * 60 fps plays at a fraction of that, on the PS4 Pro and on the PS5):
++ * FFmpeg's software decoder takes it instead. */
++static int vd2_h264_too_fast(AVCodecContext *avctx, const VD2Params *p)
++{
++    if (avctx->codec_id != AV_CODEC_ID_H264 || !p->uhd || !p->fps.num || !p->fps.den ||
++        av_cmp_q(p->fps, av_make_q(61, 2)) <= 0)
++        return 0;
++    av_log(avctx, AV_LOG_INFO, "H.264 beyond 1080p at %.2f fps: left to the software decoder\n",
++           av_q2d(p->fps));
++    return 1;
++}
++
 +static int vd2_params_differ(const VD2Context *s, const VD2Params *p)
 +{
 +    const VD2Params *cur = &s->cur;
@@ -1281,6 +1300,9 @@ index 0000000..a1f3baa
 +    ret = vd2_parse_ps(avctx, ps, ps_size, &p);
 +    if (ret <= 0)
 +        return ret;
++    /* the software decoder takes over, from the last keyframe */
++    if (s->sw_fallback && vd2_h264_too_fast(avctx, &p))
++        return AVERROR(ENOSYS);
 +    if (!vd2_params_differ(s, &p))
 +        return 0;
 +
@@ -1387,6 +1409,9 @@ index 0000000..a1f3baa
 +        if (ret == AVERROR(ENOSYS))
 +            return ret;
 +    }
++    /* the caller's next decoder takes it */
++    if (vd2_h264_too_fast(avctx, &p))
++        return AVERROR(ENOSYS);
 +
 +    s->pkt = av_packet_alloc();
 +    if (!s->pkt)
