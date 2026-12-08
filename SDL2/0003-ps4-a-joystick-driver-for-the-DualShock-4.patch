@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Sun, 18 Oct 2026 15:01:22 +0000
-Subject: [PATCH] ps4: a joystick driver for the DualShock 4
+Subject: [PATCH 3/4] ps4: a joystick driver for the DualShock 4
 
 The controller of each user logged in (libScePad), one joystick per login
 slot, which is its player index, named after the user. It is a DualShock 4
@@ -17,7 +17,6 @@ stops, when the joystick is closed. A controller that goes away has its
 joystick recentered until it is back.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_018H1dHz3GdyTDdPL1TtZf9k
 ---
  CMakeLists.txt                     |   6 +
  include/SDL_config.h.cmake         |   1 +
@@ -30,7 +29,7 @@ Claude-Session: https://claude.ai/code/session_018H1dHz3GdyTDdPL1TtZf9k
  create mode 100644 src/joystick/ps4/SDL_ps4joystick.h
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index d099c8ad4..bbe33f703 100644
+index d099c8a..bbe33f7 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1506,6 +1506,12 @@ elseif(PS4)
@@ -47,7 +46,7 @@ index d099c8ad4..bbe33f703 100644
      file(GLOB PS4_LOCALE_SOURCES ${SDL2_SOURCE_DIR}/src/locale/ps4/*.c)
      list(APPEND SOURCE_FILES ${PS4_LOCALE_SOURCES})
 diff --git a/include/SDL_config.h.cmake b/include/SDL_config.h.cmake
-index 9a63979c0..5a10f7317 100644
+index 9a63979..5a10f73 100644
 --- a/include/SDL_config.h.cmake
 +++ b/include/SDL_config.h.cmake
 @@ -356,6 +356,7 @@
@@ -59,7 +58,7 @@ index 9a63979c0..5a10f7317 100644
  #cmakedefine SDL_HAPTIC_DUMMY @SDL_HAPTIC_DUMMY@
  #cmakedefine SDL_HAPTIC_LINUX @SDL_HAPTIC_LINUX@
 diff --git a/src/joystick/SDL_joystick.c b/src/joystick/SDL_joystick.c
-index e96828859..61c984d5c 100644
+index e968288..61c984d 100644
 --- a/src/joystick/SDL_joystick.c
 +++ b/src/joystick/SDL_joystick.c
 @@ -94,6 +94,9 @@ static SDL_JoystickDriver *SDL_joystick_drivers[] = {
@@ -73,7 +72,7 @@ index e96828859..61c984d5c 100644
      &SDL_PSP_JoystickDriver,
  #endif
 diff --git a/src/joystick/SDL_sysjoystick.h b/src/joystick/SDL_sysjoystick.h
-index cabb69af5..9090317a9 100644
+index cabb69a..9090317 100644
 --- a/src/joystick/SDL_sysjoystick.h
 +++ b/src/joystick/SDL_sysjoystick.h
 @@ -250,6 +250,7 @@ extern SDL_JoystickDriver SDL_WINDOWS_JoystickDriver;
@@ -86,7 +85,7 @@ index cabb69af5..9090317a9 100644
  extern SDL_JoystickDriver SDL_N3DS_JoystickDriver;
 diff --git a/src/joystick/ps4/SDL_ps4joystick.c b/src/joystick/ps4/SDL_ps4joystick.c
 new file mode 100644
-index 000000000..c499146ca
+index 0000000..c499146
 --- /dev/null
 +++ b/src/joystick/ps4/SDL_ps4joystick.c
 @@ -0,0 +1,588 @@
@@ -680,7 +679,7 @@ index 000000000..c499146ca
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/joystick/ps4/SDL_ps4joystick.h b/src/joystick/ps4/SDL_ps4joystick.h
 new file mode 100644
-index 000000000..9a03a44e6
+index 0000000..9a03a44
 --- /dev/null
 +++ b/src/joystick/ps4/SDL_ps4joystick.h
 @@ -0,0 +1,148 @@

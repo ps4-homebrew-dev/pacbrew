@@ -1,8 +1,8 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Sun, 18 Oct 2026 15:01:21 +0000
-Subject: [PATCH] ps4: the PlayStation 4 platform, with the ps4-homebrew-dev
- SDK
+Subject: [PATCH 1/4] ps4: the PlayStation 4 platform, with the
+ ps4-homebrew-dev SDK
 
 A build for the PS4 (Orbis OS, which runs a FreeBSD 9 kernel) with the
 ps4-homebrew-dev SDK, whose CMake toolchain sets PS4: a static library,
@@ -18,9 +18,12 @@ libScePad, libSceUserService, libSceSystemService, libSceSysmodule and
 libSceAppContent.
 
 - SDL2main: main() sets the XDG base directories that are not set, in
-  /temp0 (the title's temporary data, which only a game application has)
-  when libSceAppContent can mount it, otherwise in common_temp, which all
-  homebrew shares; /data is not always mounted. When the program exits,
+  /download0 (the download data, which a non-game application such as a
+  "gdc" one gets where its param.sfo gives DOWNLOAD_DATA_SIZE), else in
+  /temp0 (the temporary data, which only a game application has) when
+  libSceAppContent can mount them, otherwise in common_temp, which all
+  homebrew shares; /data is not always mounted. Which folder it is goes
+  to the kernel log. When the program exits,
   it goes back to the home screen (sceSystemServiceLoadExec("exit")).
 - Filesystem: the base path is the program's folder, from argv[0], or a
   package's /app0/; the preference path is in $XDG_DATA_HOME (or
@@ -30,8 +33,6 @@ libSceAppContent.
 - Timers are the Unix ones, on clock_gettime().
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_018H1dHz3GdyTDdPL1TtZf9k
-Claude-Session: https://claude.ai/code/session_01EVpxQhSVskRCNVLPwL6rJM
 ---
  CMakeLists.txt                         |  63 ++++++++-
  cmake/sdlchecks.cmake                  |   4 +
@@ -39,14 +40,14 @@ Claude-Session: https://claude.ai/code/session_01EVpxQhSVskRCNVLPwL6rJM
  include/SDL_main.h                     |   9 ++
  include/SDL_platform.h                 |   5 +
  src/SDL.c                              |   4 +-
- src/core/ps4/SDL_ps4.c                 | 146 ++++++++++++++++++++++
- src/core/ps4/SDL_ps4.h                 |  74 +++++++++++
+ src/core/ps4/SDL_ps4.c                 | 146 +++++++++++++++++++
+ src/core/ps4/SDL_ps4.h                 |  74 ++++++++++
  src/dynapi/SDL_dynapi.h                |   2 +
- src/filesystem/ps4/SDL_sysfilesystem.c | 178 +++++++++++++++++++++++++
- src/locale/ps4/SDL_syslocale.c         |  77 ++++++++++++
- src/main/ps4/SDL_ps4_main.c            | 168 +++++++++++++++++++++++
- src/misc/ps4/SDL_sysurl.c              |  43 +++++++
- 13 files changed, 770 insertions(+), 4 deletions(-)
+ src/filesystem/ps4/SDL_sysfilesystem.c | 178 +++++++++++++++++++++++
+ src/locale/ps4/SDL_syslocale.c         |  77 ++++++++++
+ src/main/ps4/SDL_ps4_main.c            | 186 +++++++++++++++++++++++++
+ src/misc/ps4/SDL_sysurl.c              |  43 ++++++
+ 13 files changed, 788 insertions(+), 4 deletions(-)
  create mode 100644 src/core/ps4/SDL_ps4.c
  create mode 100644 src/core/ps4/SDL_ps4.h
  create mode 100644 src/filesystem/ps4/SDL_sysfilesystem.c
@@ -55,7 +56,7 @@ Claude-Session: https://claude.ai/code/session_01EVpxQhSVskRCNVLPwL6rJM
  create mode 100644 src/misc/ps4/SDL_sysurl.c
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index e45b53e20..353cc5800 100644
+index e45b53e..353cc58 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -163,7 +163,7 @@ endif()
@@ -164,7 +165,7 @@ index e45b53e20..353cc5800 100644
    add_library(SDL2::SDL2main ALIAS SDL2main)
    target_include_directories(SDL2main BEFORE
 diff --git a/cmake/sdlchecks.cmake b/cmake/sdlchecks.cmake
-index ea4c0ff43..585be7f3c 100644
+index ea4c0ff..585be7f 100644
 --- a/cmake/sdlchecks.cmake
 +++ b/cmake/sdlchecks.cmake
 @@ -944,6 +944,10 @@ macro(CheckPTHREAD)
@@ -179,7 +180,7 @@ index ea4c0ff43..585be7f3c 100644
        set(PTHREAD_CFLAGS "-D_REENTRANT -D_THREAD_SAFE")
        set(PTHREAD_LDFLAGS "")
 diff --git a/include/SDL_config.h.cmake b/include/SDL_config.h.cmake
-index 64b8413c8..a8e3c3592 100644
+index 64b8413..a8e3c35 100644
 --- a/include/SDL_config.h.cmake
 +++ b/include/SDL_config.h.cmake
 @@ -514,6 +514,7 @@
@@ -191,7 +192,7 @@ index 64b8413c8..a8e3c3592 100644
  
  /* Enable misc subsystem */
 diff --git a/include/SDL_main.h b/include/SDL_main.h
-index a1ef3e746..2d2271f2c 100644
+index a1ef3e7..2d2271f 100644
 --- a/include/SDL_main.h
 +++ b/include/SDL_main.h
 @@ -101,6 +101,15 @@
@@ -211,7 +212,7 @@ index a1ef3e746..2d2271f2c 100644
  #define SDL_MAIN_AVAILABLE
  
 diff --git a/include/SDL_platform.h b/include/SDL_platform.h
-index 64ece4fe7..8d04ca01e 100644
+index 64ece4f..8d04ca0 100644
 --- a/include/SDL_platform.h
 +++ b/include/SDL_platform.h
 @@ -214,6 +214,11 @@
@@ -227,7 +228,7 @@ index 64ece4fe7..8d04ca01e 100644
  /* The NACL compiler defines __native_client__ and __pnacl__
   * Ref: http://www.chromium.org/nativeclient/pnacl/stability-of-the-pnacl-bitcode-abi
 diff --git a/src/SDL.c b/src/SDL.c
-index e21b500ab..dcb029a07 100644
+index e21b500..dcb029a 100644
 --- a/src/SDL.c
 +++ b/src/SDL.c
 @@ -576,7 +576,9 @@ int SDL_GetRevisionNumber(void)
@@ -243,7 +244,7 @@ index e21b500ab..dcb029a07 100644
      return "Android";
 diff --git a/src/core/ps4/SDL_ps4.c b/src/core/ps4/SDL_ps4.c
 new file mode 100644
-index 000000000..afb6da1c9
+index 0000000..afb6da1
 --- /dev/null
 +++ b/src/core/ps4/SDL_ps4.c
 @@ -0,0 +1,146 @@
@@ -395,7 +396,7 @@ index 000000000..afb6da1c9
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/core/ps4/SDL_ps4.h b/src/core/ps4/SDL_ps4.h
 new file mode 100644
-index 000000000..6ea2479a5
+index 0000000..6ea2479
 --- /dev/null
 +++ b/src/core/ps4/SDL_ps4.h
 @@ -0,0 +1,74 @@
@@ -474,7 +475,7 @@ index 000000000..6ea2479a5
 +
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/dynapi/SDL_dynapi.h b/src/dynapi/SDL_dynapi.h
-index b5c9cbbe3..ab38b4146 100644
+index b5c9cbb..ab38b41 100644
 --- a/src/dynapi/SDL_dynapi.h
 +++ b/src/dynapi/SDL_dynapi.h
 @@ -67,6 +67,8 @@
@@ -488,7 +489,7 @@ index b5c9cbbe3..ab38b4146 100644
  #endif
 diff --git a/src/filesystem/ps4/SDL_sysfilesystem.c b/src/filesystem/ps4/SDL_sysfilesystem.c
 new file mode 100644
-index 000000000..0417f5393
+index 0000000..0417f53
 --- /dev/null
 +++ b/src/filesystem/ps4/SDL_sysfilesystem.c
 @@ -0,0 +1,178 @@
@@ -672,7 +673,7 @@ index 000000000..0417f5393
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/locale/ps4/SDL_syslocale.c b/src/locale/ps4/SDL_syslocale.c
 new file mode 100644
-index 000000000..d47f96d86
+index 0000000..d47f96d
 --- /dev/null
 +++ b/src/locale/ps4/SDL_syslocale.c
 @@ -0,0 +1,77 @@
@@ -755,10 +756,10 @@ index 000000000..d47f96d86
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/main/ps4/SDL_ps4_main.c b/src/main/ps4/SDL_ps4_main.c
 new file mode 100644
-index 000000000..2732760f8
+index 0000000..ddd20dd
 --- /dev/null
 +++ b/src/main/ps4/SDL_ps4_main.c
-@@ -0,0 +1,168 @@
+@@ -0,0 +1,186 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
@@ -837,6 +838,7 @@ index 000000000..2732760f8
 +extern int sceAppContentTemporaryDataMount2(unsigned int option, PS4_AppContentMountPoint *mount_point);
 +
 +#define PS4_TEMP_DATA_FOLDER "/temp0"
++#define PS4_DOWNLOAD_DATA_FOLDER "/download0"
 +
 +static PS4_AppContentMountPoint PS4_temp_data;
 +
@@ -886,21 +888,38 @@ index 000000000..2732760f8
 +    return err;
 +}
 +
-+/* The XDG base directories are in the title's temporary data when it can be
-+   mounted, otherwise in common_temp, which all homebrew shares. /data is
-+   not always mounted. */
++/* Whether path is a folder. */
++static int PS4_IsFolder(const char *path)
++{
++    struct stat st;
++
++    return stat(path, &st) == 0 && S_ISDIR(st.st_mode);
++}
++
++/* The XDG base directories are in the title's download data when it has any
++   (an application whose param.sfo has a DOWNLOAD_DATA_SIZE, which the system
++   mounts as /download0 for a game or non-game application alike), otherwise
++   in its temporary data when it can be mounted (a game application),
++   otherwise in common_temp, which all homebrew shares. /data is not always
++   mounted. */
 +static void PS4_InitXdgDirs(void)
 +{
 +    char dir[128];
++    char msg[192];
 +
 +    if (!sceKernelIsInSandbox()) {
-+        PS4_SetXdgDirs("/user/temp/common_temp");
++        snprintf(dir, sizeof(dir), "/user/temp/common_temp");
++    } else if (PS4_IsFolder(PS4_DOWNLOAD_DATA_FOLDER)) {
++        snprintf(dir, sizeof(dir), "%s", PS4_DOWNLOAD_DATA_FOLDER);
 +    } else if (PS4_MountTempData() == 0) {
-+        PS4_SetXdgDirs(PS4_TEMP_DATA_FOLDER);
++        snprintf(dir, sizeof(dir), "%s", PS4_TEMP_DATA_FOLDER);
 +    } else {
 +        snprintf(dir, sizeof(dir), "/%s/common_temp", sceKernelGetFsSandboxRandomWord());
-+        PS4_SetXdgDirs(dir);
 +    }
++    PS4_SetXdgDirs(dir);
++
++    snprintf(msg, sizeof(msg), "<118>[SDL] XDG base directories in %s\n", dir);
++    sceKernelDebugOutText(0, msg);
 +}
 +
 +/* Goes back to the home screen, however the program exits. It is registered
@@ -929,7 +948,7 @@ index 000000000..2732760f8
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/misc/ps4/SDL_sysurl.c b/src/misc/ps4/SDL_sysurl.c
 new file mode 100644
-index 000000000..7f865311f
+index 0000000..7f86531
 --- /dev/null
 +++ b/src/misc/ps4/SDL_sysurl.c
 @@ -0,0 +1,43 @@

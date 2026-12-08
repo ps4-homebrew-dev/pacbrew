@@ -1,7 +1,7 @@
-From 108d0f7134368f7ffd2a2223bea1a096e0998a07 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 06/12] radv: let the winsys split long command streams
+Subject: [PATCH 06/13] radv: let the winsys split long command streams
 
 A winsys whose submissions are limited in size and may each start from
 reset GPU state (the PS4's) can ask for a stream to be split before a
@@ -285,3 +285,6 @@ index 632f8c9..0612d2d 100644
     void (*dump_bo_ranges)(struct radeon_winsys *ws, FILE *file);
  
     void (*dump_bo_log)(struct radeon_winsys *ws, FILE *file);
+-- 
+2.43.0
+

@@ -1,6 +1,6 @@
 pkgname=ps4-homebrew-ffmpeg
 pkgver=9.1
-pkgrel=3
+pkgrel=4
 pkgdesc='Complete solution to record, convert and stream audio and video'
 arch=('any')
 url='https://ffmpeg.org'
@@ -9,7 +9,7 @@ options=(!strip !libtool staticlibs)
 source=("https://github.com/FFmpeg/FFmpeg/archive/refs/tags/n$pkgver.tar.gz"
 	"videodec2.patch")
 sha256sums=('0ac7c9b9806b58eda00a528dcba316a2f33d291d949438900efa811d04b051bd'
-	    'f9202efd58274b0b6609e8595479e0008b3911bab1e6630cfc3925d8c0b62bb9')
+	    '9a1d0316a0a8568f272e4a908f81ac7db4eb3967a953a617cac3b70c738d83e0')
 groups=('ps4-homebrew-dev')
 depends=('ps4-homebrew-zlib' 'ps4-homebrew-openssl' 'ps4-homebrew-freetype'
 	 'ps4-homebrew-libfribidi' 'ps4-homebrew-harfbuzz' 'ps4-homebrew-libass'

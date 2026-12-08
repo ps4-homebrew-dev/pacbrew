@@ -89,10 +89,10 @@ index b12dcc4..e962676 100644
  extern const FFCodec ff_libkvazaar_encoder;
 diff --git a/libavcodec/videodec2dec.c b/libavcodec/videodec2dec.c
 new file mode 100644
-index 0000000..a09814e
+index 0000000..2acac73
 --- /dev/null
 +++ b/libavcodec/videodec2dec.c
-@@ -0,0 +1,2354 @@
+@@ -0,0 +1,2357 @@
 +/*
 + * PlayStation 4/5 hardware video decoder (libSceVideodec2)
 + *
@@ -735,11 +735,20 @@ index 0000000..a09814e
 +}
 +
 +/* (Re)create the decoder instance for the given stream parameters */
++/* The memory the decoder needs in a configuration (0), or the error. */
++static int vd2_query_memory(const SceVideodec2DecoderConfigInfo *cfg,
++                            SceVideodec2DecoderMemoryInfo *mem)
++{
++    memset(mem, 0, sizeof(*mem));
++    mem->this_size = sizeof(*mem);
++    return vd2_api.QueryDecoderMemoryInfo(cfg, mem);
++}
++
 +static int vd2_open_decoder(AVCodecContext *avctx, const VD2Params *p)
 +{
 +    VD2Context *s = avctx->priv_data;
 +    SceVideodec2DecoderConfigInfo cfg = { .this_size = sizeof(cfg) };
-+    SceVideodec2DecoderMemoryInfo mem = { .this_size = sizeof(mem) };
++    SceVideodec2DecoderMemoryInfo mem;
 +    const int h264 = avctx->codec_id == AV_CODEC_ID_H264;
 +    const int uhd  = p->uhd;
 +    const char *name = h264 ? "H.264" : (p->ten_bit ? "HEVC Main10" : "HEVC");
@@ -790,14 +799,12 @@ index 0000000..a09814e
 +    if (p->level > 0 && (uint32_t)p->level > default_level)
 +        cfg.max_level = FFMIN((uint32_t)p->level, h264 ? 52u : 156u);
 +
-+    ret = vd2_api.QueryDecoderMemoryInfo(&cfg, &mem);
++    ret = vd2_query_memory(&cfg, &mem);
 +    if (ret && cfg.max_level != default_level) {
 +        av_log(avctx, AV_LOG_VERBOSE, "level %u refused (0x%08x), using %u\n",
 +               cfg.max_level, ret, default_level);
 +        cfg.max_level = default_level;
-+        memset(&mem, 0, sizeof(mem));
-+        mem.this_size = sizeof(mem);
-+        ret = vd2_api.QueryDecoderMemoryInfo(&cfg, &mem);
++        ret = vd2_query_memory(&cfg, &mem);
 +    }
 +    if (ret && s->pipeline_depth > 1) {
 +        /* the PS5's own library refuses deeper pipelines for 10-bit
@@ -805,18 +812,14 @@ index 0000000..a09814e
 +        av_log(avctx, AV_LOG_VERBOSE, "pipeline depth %d refused (0x%08x), using 1\n",
 +               s->pipeline_depth, ret);
 +        cfg.decode_pipeline_depth = s->pipeline_depth = 1;
-+        memset(&mem, 0, sizeof(mem));
-+        mem.this_size = sizeof(mem);
-+        ret = vd2_api.QueryDecoderMemoryInfo(&cfg, &mem);
++        ret = vd2_query_memory(&cfg, &mem);
 +    }
 +    if (ret && dpb < 16) {
 +        av_log(avctx, AV_LOG_VERBOSE, "DPB of %d refused (0x%08x), using 16\n",
 +               dpb, ret);
 +        cfg.max_dpb_frame_count = dpb = 16;
 +        s->no_shrink = 1;
-+        memset(&mem, 0, sizeof(mem));
-+        mem.this_size = sizeof(mem);
-+        ret = vd2_api.QueryDecoderMemoryInfo(&cfg, &mem);
++        ret = vd2_query_memory(&cfg, &mem);
 +    }
 +    if (ret && vd2_hw_to_compute(avctx, "refused", ret))
 +        return vd2_open_decoder(avctx, p);

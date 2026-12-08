@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Sun, 18 Oct 2026 15:01:22 +0000
-Subject: [PATCH] ps4: a video driver on Mesa: OpenGL, OpenGL ES and Vulkan
+Subject: [PATCH 4/4] ps4: a video driver on Mesa: OpenGL, OpenGL ES and Vulkan
 
 The display is drawn on by the GPU only, through Mesa, which owns VideoOut:
 OpenGL and OpenGL ES 2 through EGL (zink on RADV, EGL's videoout
@@ -10,16 +10,25 @@ framebuffer: windows drawn in software (SDL_GetWindowSurface(), the
 software renderer) are presented by SDL through its OpenGL or OpenGL ES
 renderer.
 
-The display has Mesa's one mode, 1920x1080 at 60 Hz, and a window is
-always the whole screen, whatever size it is created or set to (as with
-KMSDRM): it is resized to the display and the program gets
-SDL_WINDOWEVENT_RESIZED.
+The display has Mesa's one mode, at 60 Hz: 3840x2160 where VideoOut
+drives a 4K output and takes framebuffers of that size, else 1920x1080.
+It is asked of Mesa at video init, through VK_KHR_display (the first
+query makes Mesa decide, once per process). A window is always the whole
+screen, whatever size it is created or set to (as with KMSDRM): it is
+resized to the display and the program gets SDL_WINDOWEVENT_RESIZED.
 
 - OpenGL and OpenGL ES: libEGL.so.1, with libGLESv2.so.2 for OpenGL ES, are
   dlopen()ed when a program first asks for a GL window; the display is
   EGL_DEFAULT_DISPLAY, and any non-zero native window is the screen. Mesa
   has no libGL on the PS4, so OpenGL functions come from
   eglGetProcAddress(). The OpenGL and OpenGL ES 2 renderers are built.
+  With SDL_GL_RED_SIZE, SDL_GL_GREEN_SIZE and SDL_GL_BLUE_SIZE of 10, a
+  window gets one of Mesa's 10-bit configs; SDL_HINT_VIDEO_PS4_HDR shows
+  it in HDR10 (EGL_GL_COLORSPACE_BT2020_PQ_EXT) where Mesa offers
+  EGL_EXT_gl_colorspace_bt2020_pq. The hint is read when the window is
+  made and at each swap: when it changed, the window surface is made
+  again in the other color space, after the old one is destroyed (the
+  display has one swapchain), else in the one it had if that fails.
 - Vulkan: libvulkan.so.1 (RADV, there is no loader) is dlopen()ed; a
   window's surface is a display plane surface (VK_KHR_surface and
   VK_KHR_display).
@@ -29,32 +38,43 @@ SDL_WINDOWEVENT_RESIZED.
   input on a US layout. The on-screen keyboard is the IME dialog
   (libSceImeDialog), whose UTF-16 text is sent as text input, followed by
   Return. Both libraries are loaded with libSceSysmodule.
-- A media remote on libScePad's remote control port gives the arrow keys,
-  Return, Escape and Menu, from what it reports as the controller's
-  buttons. The PS4 has no HDMI-CEC remote, so there is no CEC key table.
+- The TV's remote over HDMI-CEC ("Enable HDMI Device Link") and media
+  remotes are read on libScePad's remote control port, as the PS5's SDL
+  does, as key events only, not a joystick. The arrows, X, O and OPTIONS
+  come as the controller's buttons (arrow keys, Return, Escape, Menu);
+  on the TV's remote, options comes as TRIANGLE (Menu) and disc menu as
+  SQUARE (F10). Every other key comes as a CEC key code in the first byte
+  of the pad state's device unique data, mapped as on the PS5: the
+  digits, the media keys, the coloured keys (F5 to F8), subtitle, audio,
+  camera and display (F1 to F4), guide (F9), channel up and down (PageUp,
+  PageDown) and the others in docs/README-ps4.md. Key state is kept per
+  scancode, so a key from the remote and from a button are one key, and
+  all are let go of when the remote goes away or SDL quits. What the port
+  reports is logged to the kernel log when it changes.
 - The splash screen is hidden when video starts.
 
 docs/README-ps4.md describes the port.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_018H1dHz3GdyTDdPL1TtZf9k
 ---
  CMakeLists.txt                  |  29 +-
- docs/README-ps4.md              |  88 ++++++
+ docs/README-ps4.md              | 119 ++++++++
  include/SDL_config.h.cmake      |   1 +
+ include/SDL_hints.h             |  18 ++
+ src/core/ps4/SDL_ps4.h          |   4 +
  src/video/SDL_egl.c             |   8 +
  src/video/SDL_sysvideo.h        |   1 +
  src/video/SDL_video.c           |   3 +
  src/video/ps4/SDL_ps4keyboard.c | 472 ++++++++++++++++++++++++++++++++
  src/video/ps4/SDL_ps4keyboard.h |  43 +++
- src/video/ps4/SDL_ps4opengles.c |  86 ++++++
- src/video/ps4/SDL_ps4remote.c   | 128 +++++++++
+ src/video/ps4/SDL_ps4opengles.c | 198 ++++++++++++++
+ src/video/ps4/SDL_ps4remote.c   | 246 +++++++++++++++++
  src/video/ps4/SDL_ps4remote.h   |  32 +++
- src/video/ps4/SDL_ps4video.c    | 227 +++++++++++++++
- src/video/ps4/SDL_ps4video.h    |  58 ++++
- src/video/ps4/SDL_ps4vulkan.c   | 146 ++++++++++
- src/video/ps4/SDL_ps4vulkan.h   |  42 +++
- 15 files changed, 1363 insertions(+), 1 deletion(-)
+ src/video/ps4/SDL_ps4video.c    | 242 ++++++++++++++++
+ src/video/ps4/SDL_ps4video.h    |  63 +++++
+ src/video/ps4/SDL_ps4vulkan.c   | 223 +++++++++++++++
+ src/video/ps4/SDL_ps4vulkan.h   |  43 +++
+ 17 files changed, 1744 insertions(+), 1 deletion(-)
  create mode 100644 docs/README-ps4.md
  create mode 100644 src/video/ps4/SDL_ps4keyboard.c
  create mode 100644 src/video/ps4/SDL_ps4keyboard.h
@@ -67,7 +87,7 @@ Claude-Session: https://claude.ai/code/session_018H1dHz3GdyTDdPL1TtZf9k
  create mode 100644 src/video/ps4/SDL_ps4vulkan.h
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index bbe33f703..9fe8febde 100644
+index bbe33f7..9fe8feb 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -490,7 +490,7 @@ set_option(SDL_WASAPI              "Use the Windows WASAPI audio driver" ${WINDO
@@ -115,10 +135,10 @@ index bbe33f703..9fe8febde 100644
  
 diff --git a/docs/README-ps4.md b/docs/README-ps4.md
 new file mode 100644
-index 000000000..2161e8e42
+index 0000000..d6239c9
 --- /dev/null
 +++ b/docs/README-ps4.md
-@@ -0,0 +1,88 @@
+@@ -0,0 +1,119 @@
 +PS4
 +===
 +SDL port for the Sony PlayStation 4, built with the
@@ -157,10 +177,14 @@ index 000000000..2161e8e42
 +| `XDG_DATA_HOME`   | `<folder>/.data`    |
 +| `XDG_STATE_HOME`  | `<folder>/.state`   |
 +
-+`<folder>` is `/temp0`, the title's temporary data, when libSceAppContent
-+can mount it, which it only does for a game application (SFO category
-+`gd`). Otherwise it is `common_temp`, which all homebrew shares. `/data`
-+is not used, as it is not always mounted.
++`<folder>` is `/download0`, the title's download data, when it has any: an
++application, game (SFO category `gd`) or not (category `gdc`, which a PS5
++running it treats as a media app), gets it by giving its size, in MiB, as
++`DOWNLOAD_DATA_SIZE` in its param.sfo. Otherwise it is `/temp0`, the
++title's temporary data, when libSceAppContent can mount it, which it only
++does for a game application. Otherwise it is `common_temp`, which all
++homebrew shares. `/data` is not used, as it is not always mounted. Which
++folder it is goes to the kernel log (`[SDL] XDG base directories in ...`).
 +
 +When the program exits, by returning from `main()` or calling `exit()`, it
 +goes back to the home screen (`sceSystemServiceLoadExec("exit", NULL)`),
@@ -172,9 +196,13 @@ index 000000000..2161e8e42
 +
 +Drivers
 +-------
-+* Video (`ps4`): one display, 1920x1080 at 60 Hz, Mesa's one VideoOut mode.
-+  A window always fills it, whatever size it is created or set to, and the
-+  program gets `SDL_WINDOWEVENT_RESIZED`.
++* Video (`ps4`): one display at 60 Hz, Mesa's one VideoOut mode: 3840x2160
++  where the console drives a 4K screen (a PS4 Pro in 4K mode, or a PS5), else
++  1920x1080. A window always fills it, whatever size it is created or set
++  to, and the program gets `SDL_WINDOWEVENT_RESIZED`: a program that sizes
++  what it draws by its window, its drawable or the display fills the screen
++  at either size. (One that draws at a fixed 1920x1080 can keep the 1080p
++  mode with `VIDEOOUT_RESOLUTION=1080` in the environment, Mesa's setting.)
 +  * OpenGL and OpenGL ES: `libEGL.so.1` and `libGLESv2.so.2` are loaded when
 +    a program first asks for a GL window. Mesa has no `libGL` there; OpenGL
 +    functions come from `eglGetProcAddress()`.
@@ -197,9 +225,32 @@ index 000000000..2161e8e42
 +  as text input on a US layout. The on-screen keyboard is the system's IME
 +  dialog: `SDL_StartTextInput()` opens it, and the text typed in it is sent
 +  as text input, followed by a press of Return.
-+* Remote: what a media remote reports on libScePad's remote control port as
-+  the controller's arrows, X, O and OPTIONS, as the arrow keys, Return,
-+  Escape and Menu.
++* Remote: the TV's remote over HDMI-CEC ("Enable HDMI Device Link" in the
++  system settings), or a media remote, on libScePad's remote control port,
++  gives key events (it is not a joystick):
++
++  | Remote key                 | Key                          |
++  |----------------------------|------------------------------|
++  | arrows                     | arrow keys                   |
++  | OK / enter                 | Return                       |
++  | back / return              | Escape                       |
++  | options / menu             | Menu                         |
++  | 0 to 9                     | 0 to 9                       |
++  | 11, 12 (some Japanese TVs) | Minus, Equals                |
++  | dot                        | Period                       |
++  | previous / next            | AudioPrev, AudioNext         |
++  | play, stop                 | AudioPlay, AudioStop         |
++  | play/pause                 | Space                        |
++  | pause                      | Pause                        |
++  | rewind / fast forward      | AudioRewind, AudioFastForward|
++  | context menu               | Application                  |
++  | subtitle, audio            | F1, F2                       |
++  | camera, display            | F3, F4                       |
++  | red, green, yellow, blue   | F5, F6, F7, F8               |
++  | guide                      | F9                           |
++  | disc menu                  | F10                          |
++  | channel + / -              | PageUp, PageDown             |
++  | previous channel           | Backspace                    |
 +* Filesystem: `SDL_GetBasePath()` is the program's folder (from `argv[0]`,
 +  or `/app0/` in a package); `SDL_GetPrefPath()` is in `$XDG_DATA_HOME`,
 +  which SDL2main sets up before `main()`.
@@ -208,7 +259,7 @@ index 000000000..2161e8e42
 +libSceAudioOut, libSceKeyboard and libSceImeDialog have no link stubs in the
 +SDK: SDL loads them with libSceSysmodule when it first needs them.
 diff --git a/include/SDL_config.h.cmake b/include/SDL_config.h.cmake
-index 5a10f7317..23306d461 100644
+index 5a10f73..23306d4 100644
 --- a/include/SDL_config.h.cmake
 +++ b/include/SDL_config.h.cmake
 @@ -426,6 +426,7 @@
@@ -219,8 +270,52 @@ index 5a10f7317..23306d461 100644
  
  #cmakedefine SDL_VIDEO_DRIVER_KMSDRM @SDL_VIDEO_DRIVER_KMSDRM@
  #cmakedefine SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC @SDL_VIDEO_DRIVER_KMSDRM_DYNAMIC@
+diff --git a/include/SDL_hints.h b/include/SDL_hints.h
+index 6713d01..874e597 100644
+--- a/include/SDL_hints.h
++++ b/include/SDL_hints.h
+@@ -2237,6 +2237,24 @@ extern "C" {
+  */
+ #define SDL_HINT_VIDEO_EGL_ALLOW_TRANSPARENCY "SDL_VIDEO_EGL_ALLOW_TRANSPARENCY"
+ 
++/**
++ * A variable controlling whether an OpenGL window on the PS4 shows HDR10.
++ *
++ * The variable can be set to the following values:
++ *
++ * - "0": The window is in SDR. (default)
++ * - "1": The window is in HDR10 (BT.2020 primaries and the PQ curve) where
++ *   the screen takes it and the window has 10 bits per component
++ *   (SDL_GL_RED_SIZE, SDL_GL_GREEN_SIZE and SDL_GL_BLUE_SIZE of 10), else
++ *   in SDR.
++ *
++ * The hint is read when the window is made, and at each
++ * SDL_GL_SwapWindow(): the frames after the one swapped are in the other
++ * color space when it changed. Whether a window shows HDR10 is
++ * EGL_GL_COLORSPACE_KHR of the current EGL surface.
++ */
++#define SDL_HINT_VIDEO_PS4_HDR "SDL_VIDEO_PS4_HDR"
++
+ /**
+  * A variable controlling whether the graphics context is externally managed.
+  *
+diff --git a/src/core/ps4/SDL_ps4.h b/src/core/ps4/SDL_ps4.h
+index 6ea2479..c2e2c4f 100644
+--- a/src/core/ps4/SDL_ps4.h
++++ b/src/core/ps4/SDL_ps4.h
+@@ -54,6 +54,10 @@ extern int PS4_GetForegroundUser(void);
+ /* scePadInit(), once, for the joysticks and the remote. */
+ extern int PS4_InitPad(void);
+ 
++/* libkernel: writes text to the kernel log, /dev/klog. A line starts with
++   a syslog priority, as "<118>", and ends with a newline. */
++extern int sceKernelDebugOutText(int channel, const char *text);
++
+ /* libSceUserService */
+ typedef struct PS4_LoginUserIdList
+ {
 diff --git a/src/video/SDL_egl.c b/src/video/SDL_egl.c
-index 50f7082f4..820f82ff4 100644
+index 50f7082..820f82f 100644
 --- a/src/video/SDL_egl.c
 +++ b/src/video/SDL_egl.c
 @@ -87,6 +87,14 @@
@@ -239,7 +334,7 @@ index 50f7082f4..820f82ff4 100644
  /* OpenBSD */
  #define DEFAULT_OGL        "libGL.so"
 diff --git a/src/video/SDL_sysvideo.h b/src/video/SDL_sysvideo.h
-index faf598be3..877c87042 100644
+index faf598b..877c870 100644
 --- a/src/video/SDL_sysvideo.h
 +++ b/src/video/SDL_sysvideo.h
 @@ -466,6 +466,7 @@ extern VideoBootStrap PND_bootstrap;
@@ -251,7 +346,7 @@ index faf598be3..877c87042 100644
  extern VideoBootStrap VITA_bootstrap;
  extern VideoBootStrap RISCOS_bootstrap;
 diff --git a/src/video/SDL_video.c b/src/video/SDL_video.c
-index 2f6c631d1..cec74eadd 100644
+index 2f6c631..cec74ea 100644
 --- a/src/video/SDL_video.c
 +++ b/src/video/SDL_video.c
 @@ -108,6 +108,9 @@ static VideoBootStrap *bootstrap[] = {
@@ -266,7 +361,7 @@ index 2f6c631d1..cec74eadd 100644
  #endif
 diff --git a/src/video/ps4/SDL_ps4keyboard.c b/src/video/ps4/SDL_ps4keyboard.c
 new file mode 100644
-index 000000000..0126a3ea9
+index 0000000..0126a3e
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4keyboard.c
 @@ -0,0 +1,472 @@
@@ -744,7 +839,7 @@ index 000000000..0126a3ea9
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/ps4/SDL_ps4keyboard.h b/src/video/ps4/SDL_ps4keyboard.h
 new file mode 100644
-index 000000000..be86359d2
+index 0000000..be86359
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4keyboard.h
 @@ -0,0 +1,43 @@
@@ -793,10 +888,10 @@ index 000000000..be86359d2
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/ps4/SDL_ps4opengles.c b/src/video/ps4/SDL_ps4opengles.c
 new file mode 100644
-index 000000000..51e201edb
+index 0000000..09447e2
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4opengles.c
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,198 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
@@ -821,6 +916,8 @@ index 000000000..51e201edb
 +
 +#if defined(SDL_VIDEO_DRIVER_PS4) && defined(SDL_VIDEO_OPENGL_EGL)
 +
++#include "SDL_hints.h"
++#include "SDL_log.h"
 +#include "SDL_ps4video.h"
 +
 +/* OpenGL and OpenGL ES through EGL, as on Linux without a window system:
@@ -828,7 +925,12 @@ index 000000000..51e201edb
 +   libGLESv2.so.2, loaded when a program first asks for a GL window. Mesa
 +   has no libGL on the PS4: OpenGL functions come from eglGetProcAddress().
 +   The display is EGL_DEFAULT_DISPLAY, and any non-zero native window is the
-+   screen. */
++   screen.
++
++   A window with 10 bits per component shows HDR10 with SDL_HINT_VIDEO_PS4_HDR
++   where Mesa offers EGL_EXT_gl_colorspace_bt2020_pq (the screen takes HDR10).
++   The surface is made again, in the other color space, after the swap that
++   sees the hint change. */
 +
 +#define PS4_EGL_NATIVE_WINDOW ((NativeWindowType)1)
 +
@@ -850,6 +952,49 @@ index 000000000..51e201edb
 +    SDL_EGL_UnloadLibrary(_this);
 +}
 +
++/* Whether the chosen config has 10 bits per component and EGL can show it in HDR10. */
++static SDL_bool PS4_GLES_CanHDR(_THIS)
++{
++    EGLint red = 0, green = 0, blue = 0;
++
++    if (!SDL_EGL_HasExtension(_this, SDL_EGL_DISPLAY_EXTENSION, "EGL_EXT_gl_colorspace_bt2020_pq")) {
++        return SDL_FALSE;
++    }
++    _this->egl_data->eglGetConfigAttrib(_this->egl_data->egl_display, _this->egl_data->egl_config, EGL_RED_SIZE, &red);
++    _this->egl_data->eglGetConfigAttrib(_this->egl_data->egl_display, _this->egl_data->egl_config, EGL_GREEN_SIZE, &green);
++    _this->egl_data->eglGetConfigAttrib(_this->egl_data->egl_display, _this->egl_data->egl_config, EGL_BLUE_SIZE, &blue);
++    return (red == 10 && green == 10 && blue == 10) ? SDL_TRUE : SDL_FALSE;
++}
++
++/* A window surface in the chosen config, in HDR10 or in SDR (sRGB where the
++   program asked for an sRGB-capable framebuffer). */
++static EGLSurface PS4_GLES_CreateWindowSurface(_THIS, SDL_bool hdr)
++{
++    EGLint attribs[5];
++    int attr = 0;
++    EGLSurface surface;
++
++    if (hdr) {
++        attribs[attr++] = EGL_GL_COLORSPACE_KHR;
++        attribs[attr++] = EGL_GL_COLORSPACE_BT2020_PQ_EXT;
++    } else if (_this->gl_config.framebuffer_srgb_capable) {
++        if (!SDL_EGL_HasExtension(_this, SDL_EGL_DISPLAY_EXTENSION, "EGL_KHR_gl_colorspace")) {
++            SDL_SetError("EGL implementation does not support sRGB system framebuffers");
++            return EGL_NO_SURFACE;
++        }
++        attribs[attr++] = EGL_GL_COLORSPACE_KHR;
++        attribs[attr++] = EGL_GL_COLORSPACE_SRGB_KHR;
++    }
++    attribs[attr++] = EGL_NONE;
++
++    surface = _this->egl_data->eglCreateWindowSurface(_this->egl_data->egl_display, _this->egl_data->egl_config,
++                                                      PS4_EGL_NATIVE_WINDOW, attribs);
++    if (surface == EGL_NO_SURFACE) {
++        SDL_EGL_SetError("unable to create an EGL window surface", "eglCreateWindowSurface");
++    }
++    return surface;
++}
++
 +int PS4_GLES_CreateSurface(_THIS, SDL_Window *window)
 +{
 +    SDL_WindowData *data = (SDL_WindowData *)window->driverdata;
@@ -857,10 +1002,57 @@ index 000000000..51e201edb
 +    if (!_this->egl_data && SDL_GL_LoadLibrary(NULL) < 0) {
 +        return -1;
 +    }
++    if (SDL_EGL_ChooseConfig(_this) != 0) {
++        return -1;
++    }
 +
-+    data->egl_surface = SDL_EGL_CreateSurface(_this, PS4_EGL_NATIVE_WINDOW);
++    data->can_hdr = PS4_GLES_CanHDR(_this);
++    data->hdr = (data->can_hdr && SDL_GetHintBoolean(SDL_HINT_VIDEO_PS4_HDR, SDL_FALSE)) ? SDL_TRUE : SDL_FALSE;
++    data->egl_surface = PS4_GLES_CreateWindowSurface(_this, data->hdr);
++    if (data->egl_surface == EGL_NO_SURFACE && data->hdr) {
++        SDL_Log("PS4: no HDR10 window surface, SDR instead: %s", SDL_GetError());
++        data->hdr = SDL_FALSE;
++        data->egl_surface = PS4_GLES_CreateWindowSurface(_this, SDL_FALSE);
++    }
 +    if (data->egl_surface == EGL_NO_SURFACE) {
 +        return SDL_SetError("Could not create the EGL window surface");
++    }
++    return 0;
++}
++
++/* Makes the window surface again, in HDR10 or in SDR, current with the
++   context that is (the old surface goes first: the display has one
++   swapchain). If the new one can't be made, the window keeps one in the
++   color space it had. */
++static int PS4_GLES_RecreateSurface(_THIS, SDL_Window *window, SDL_bool hdr)
++{
++    SDL_WindowData *data = (SDL_WindowData *)window->driverdata;
++    SDL_GLContext context = SDL_GL_GetCurrentContext();
++    SDL_bool current = (SDL_GL_GetCurrentWindow() == window) ? SDL_TRUE : SDL_FALSE;
++
++    if (current) {
++        _this->egl_data->eglMakeCurrent(_this->egl_data->egl_display, EGL_NO_SURFACE, EGL_NO_SURFACE,
++                                        EGL_NO_CONTEXT);
++    }
++    SDL_EGL_DestroySurface(_this, data->egl_surface);
++
++    data->egl_surface = PS4_GLES_CreateWindowSurface(_this, hdr);
++    if (data->egl_surface == EGL_NO_SURFACE) {
++        SDL_Log("PS4: no %s window surface: %s", hdr ? "HDR10" : "SDR", SDL_GetError());
++        hdr = data->hdr;
++        data->egl_surface = PS4_GLES_CreateWindowSurface(_this, hdr);
++        if (data->egl_surface == EGL_NO_SURFACE) {
++            return SDL_SetError("Could not create the EGL window surface");
++        }
++    }
++    data->hdr = hdr;
++
++    if (current && context) {
++        if (SDL_EGL_MakeCurrent(_this, data->egl_surface, context) < 0) {
++            return -1;
++        }
++        /* The swap interval belongs to the surface. */
++        _this->egl_data->eglSwapInterval(_this->egl_data->egl_display, _this->egl_data->egl_swapinterval);
 +    }
 +    return 0;
 +}
@@ -876,19 +1068,34 @@ index 000000000..51e201edb
 +    }
 +}
 +
++int PS4_GLES_SwapWindow(_THIS, SDL_Window *window)
++{
++    SDL_WindowData *data = (SDL_WindowData *)window->driverdata;
++    SDL_bool hdr;
++
++    if (SDL_EGL_SwapBuffers(_this, data->egl_surface) < 0) {
++        return -1;
++    }
++
++    hdr = (data->can_hdr && SDL_GetHintBoolean(SDL_HINT_VIDEO_PS4_HDR, SDL_FALSE)) ? SDL_TRUE : SDL_FALSE;
++    if (hdr != data->hdr) {
++        return PS4_GLES_RecreateSurface(_this, window, hdr);
++    }
++    return 0;
++}
++
 +SDL_EGL_CreateContext_impl(PS4)
 +SDL_EGL_MakeCurrent_impl(PS4)
-+SDL_EGL_SwapWindow_impl(PS4)
 +
 +#endif /* SDL_VIDEO_DRIVER_PS4 && SDL_VIDEO_OPENGL_EGL */
 +
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/ps4/SDL_ps4remote.c b/src/video/ps4/SDL_ps4remote.c
 new file mode 100644
-index 000000000..39bb3ca7a
+index 0000000..760ec4d
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4remote.c
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,246 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
@@ -915,10 +1122,13 @@ index 000000000..39bb3ca7a
 +
 +/* A media remote, on libScePad's remote control port, as keys.
 +
-+   The PS4 has no HDMI-CEC remote, and its media remotes are not the
-+   PS5's: only what a remote reports as the controller's buttons is used
-+   (the arrows, X, O and OPTIONS), not the PS5's table of CEC key codes. When
-+   the port cannot be opened, there is simply no remote. */
++   This is the TV's remote over HDMI-CEC (with "Enable HDMI Device Link"
++   on), or a media remote. The arrows, OK, back, options and disc menu
++   are reported as the controller's buttons (options as TRIANGLE and disc
++   menu as SQUARE, on the TV's remote); every other key is reported as a
++   CEC key code in the pad state, as on the PS5. The remote is not a
++   joystick: it only sends key events. When the port cannot be opened,
++   there is simply no remote. */
 +
 +#include "SDL_events.h"
 +#include "../../events/SDL_keyboard_c.h"
@@ -926,6 +1136,53 @@ index 000000000..39bb3ca7a
 +#include "../../joystick/ps4/SDL_ps4joystick.h"
 +
 +#include "SDL_ps4remote.h"
++
++/* What the remote reports is logged to /dev/klog whenever it changes: the
++   buttons, and the device unique data the CEC key code is read from. This
++   is to find out how a remote's keys come, for a key that gives nothing. */
++static SDL_bool remote_logged = SDL_FALSE;
++static int remote_last_err = 0;
++static PS4_PadData remote_last_pad;
++
++static void PS4_Remote_Log(SDL_PRINTF_FORMAT_STRING const char *fmt, ...) SDL_PRINTF_VARARG_FUNC(1);
++
++static void PS4_Remote_Log(SDL_PRINTF_FORMAT_STRING const char *fmt, ...)
++{
++    char msg[256];
++    va_list ap;
++    int n;
++
++    n = SDL_snprintf(msg, sizeof(msg), "<118>[SDL] remote: ");
++    va_start(ap, fmt);
++    SDL_vsnprintf(msg + n, sizeof(msg) - n - 1, fmt, ap);
++    va_end(ap);
++    SDL_strlcat(msg, "\n", sizeof(msg));
++    sceKernelDebugOutText(0, msg);
++}
++
++static void PS4_Remote_LogState(int err, const PS4_PadData *pad)
++{
++    const Uint8 *d = pad->deviceUniqueData;
++
++    if (remote_logged && err == remote_last_err &&
++        pad->connected == remote_last_pad.connected &&
++        pad->buttons == remote_last_pad.buttons &&
++        pad->deviceUniqueDataLen == remote_last_pad.deviceUniqueDataLen &&
++        SDL_memcmp(d, remote_last_pad.deviceUniqueData, sizeof(pad->deviceUniqueData)) == 0) {
++        return;
++    }
++    remote_logged = SDL_TRUE;
++    remote_last_err = err;
++    remote_last_pad = *pad;
++
++    if (err != 0) {
++        PS4_Remote_Log("scePadReadState: 0x%08x", (unsigned)err);
++        return;
++    }
++    PS4_Remote_Log("connected=%u buttons=0x%08x len=%u data=%02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x %02x",
++                   pad->connected, (unsigned)pad->buttons, pad->deviceUniqueDataLen,
++                   d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7], d[8], d[9], d[10], d[11]);
++}
 +
 +static const struct
 +{
@@ -936,24 +1193,73 @@ index 000000000..39bb3ca7a
 +    { PS4_PAD_BUTTON_DOWN, SDL_SCANCODE_DOWN },
 +    { PS4_PAD_BUTTON_LEFT, SDL_SCANCODE_LEFT },
 +    { PS4_PAD_BUTTON_RIGHT, SDL_SCANCODE_RIGHT },
-+    { PS4_PAD_BUTTON_CROSS, SDL_SCANCODE_RETURN },  /* "enter" */
++    { PS4_PAD_BUTTON_CROSS, SDL_SCANCODE_RETURN },  /* "ok" */
 +    { PS4_PAD_BUTTON_CIRCLE, SDL_SCANCODE_ESCAPE }, /* "back" */
 +    { PS4_PAD_BUTTON_OPTIONS, SDL_SCANCODE_MENU },
++    { PS4_PAD_BUTTON_TRIANGLE, SDL_SCANCODE_MENU }, /* "options" */
++    { PS4_PAD_BUTTON_SQUARE, SDL_SCANCODE_F10 },    /* "disc menu" */
 +};
 +
-+static int remote_handle = -1;
-+static Uint32 remote_buttons = 0;
++/* The CEC key code, indexed by its value; 0 is no key. */
++static const SDL_Scancode remote_key_map[] = {
++    SDL_SCANCODE_UNKNOWN,
++    SDL_SCANCODE_1, SDL_SCANCODE_2, SDL_SCANCODE_3, SDL_SCANCODE_4,
++    SDL_SCANCODE_5, SDL_SCANCODE_6, SDL_SCANCODE_7, SDL_SCANCODE_8,
++    SDL_SCANCODE_9, SDL_SCANCODE_0,
++    SDL_SCANCODE_MINUS,             /* "11", on some Japanese remotes */
++    SDL_SCANCODE_EQUALS,            /* "12", on some Japanese remotes */
++    SDL_SCANCODE_RETURN,
++    SDL_SCANCODE_UNKNOWN,           /* 14 */
++    SDL_SCANCODE_ESCAPE,            /* "back" */
++    SDL_SCANCODE_UNKNOWN,           /* 16 */
++    SDL_SCANCODE_UNKNOWN,           /* 17 */
++    SDL_SCANCODE_MENU,
++    SDL_SCANCODE_UNKNOWN,           /* 19 */
++    SDL_SCANCODE_AUDIOPREV,
++    SDL_SCANCODE_AUDIONEXT,
++    SDL_SCANCODE_AUDIOPLAY,
++    SDL_SCANCODE_AUDIOREWIND,
++    SDL_SCANCODE_AUDIOFASTFORWARD,
++    SDL_SCANCODE_AUDIOSTOP,
++    SDL_SCANCODE_PAUSE,             /* "pause" */
++    SDL_SCANCODE_APPLICATION,       /* context menu */
++    SDL_SCANCODE_UNKNOWN,           /* 28 */
++    SDL_SCANCODE_UNKNOWN,           /* 29 */
++    SDL_SCANCODE_F1,                /* "subtitle" */
++    SDL_SCANCODE_F2,                /* "audio" */
++    SDL_SCANCODE_F3,                /* "camera" */
++    SDL_SCANCODE_F4,                /* "display" */
++    SDL_SCANCODE_UNKNOWN,           /* 34 */
++    SDL_SCANCODE_UNKNOWN,           /* 35 */
++    SDL_SCANCODE_F8,                /* blue */
++    SDL_SCANCODE_F5,                /* red */
++    SDL_SCANCODE_F6,                /* green */
++    SDL_SCANCODE_F7,                /* yellow */
++    SDL_SCANCODE_PERIOD,
++    SDL_SCANCODE_PAGEUP,            /* "p+" */
++    SDL_SCANCODE_PAGEDOWN,          /* "p-" */
++    SDL_SCANCODE_BACKSPACE,         /* "prev" */
++    SDL_SCANCODE_F9,                /* "guide" */
++    SDL_SCANCODE_SPACE,             /* "play/pause" */
++};
 +
-+static void PS4_Remote_SetButtons(Uint32 buttons)
++/* The CEC key code is the first byte of the pad state's device unique
++   data (the byte the PS5's SDL reads as unknown[3]: the two structures
++   are laid out the same). */
++#define PS4_REMOTE_KEY_CODE(pad) ((pad)->deviceUniqueData[0])
++
++static int remote_handle = -1;
++static Uint8 remote_keys[SDL_NUM_SCANCODES];
++
++static void PS4_Remote_SetKeys(const Uint8 *keys)
 +{
-+    Uint32 changed = remote_buttons ^ buttons;
 +    int i;
 +
-+    remote_buttons = buttons;
-+    for (i = 0; i < (int)SDL_arraysize(remote_button_map); i++) {
-+        if (changed & remote_button_map[i].button) {
-+            SDL_SendVirtualKeyboardKey((buttons & remote_button_map[i].button) ? SDL_PRESSED : SDL_RELEASED,
-+                                       remote_button_map[i].scancode);
++    for (i = 0; i < SDL_NUM_SCANCODES; i++) {
++        if (keys[i] != remote_keys[i]) {
++            remote_keys[i] = keys[i];
++            SDL_SendVirtualKeyboardKey(keys[i] ? SDL_PRESSED : SDL_RELEASED,
++                                       (SDL_Scancode)i);
 +        }
 +    }
 +}
@@ -965,7 +1271,8 @@ index 000000000..39bb3ca7a
 +    if (remote_handle >= 0) {
 +        return 0;
 +    }
-+    remote_buttons = 0;
++    SDL_zeroa(remote_keys);
++    remote_logged = SDL_FALSE;
 +
 +    if (PS4_InitPad() < 0) {
 +        return -1;
@@ -976,17 +1283,21 @@ index 000000000..39bb3ca7a
 +        handle = scePadGetHandle(PS4_USER_ID_SYSTEM, PS4_PAD_PORT_TYPE_REMOTE_CONTROL, 0);
 +    }
 +    if (handle < 0) {
++        PS4_Remote_Log("scePadOpen: 0x%08x, no remote", (unsigned)handle);
 +        return SDL_SetError("scePadOpen: 0x%08x", (unsigned)handle);
 +    }
 +    remote_handle = handle;
++    PS4_Remote_Log("opened, handle %d", handle);
 +
 +    return 0;
 +}
 +
 +void PS4_Remote_PumpEvents(void)
 +{
++    Uint8 keys[SDL_NUM_SCANCODES];
 +    PS4_PadData pad;
-+    Uint32 buttons = 0;
++    Uint8 code;
++    int err;
 +    int i;
 +
 +    if (remote_handle < 0) {
@@ -994,19 +1305,33 @@ index 000000000..39bb3ca7a
 +    }
 +
 +    /* On a read error or with no remote, everything is let go of. */
++    SDL_zeroa(keys);
 +    SDL_zero(pad);
-+    if (scePadReadState(remote_handle, &pad) == 0 && pad.connected) {
++    err = scePadReadState(remote_handle, &pad);
++    PS4_Remote_LogState(err, &pad);
++    if (err == 0 && pad.connected) {
 +        for (i = 0; i < (int)SDL_arraysize(remote_button_map); i++) {
-+            buttons |= pad.buttons & remote_button_map[i].button;
++            if (pad.buttons & remote_button_map[i].button) {
++                keys[remote_button_map[i].scancode] = 1;
++            }
++        }
++
++        code = PS4_REMOTE_KEY_CODE(&pad);
++        if (code < SDL_arraysize(remote_key_map) &&
++            remote_key_map[code] != SDL_SCANCODE_UNKNOWN) {
++            keys[remote_key_map[code]] = 1;
 +        }
 +    }
 +
-+    PS4_Remote_SetButtons(buttons);
++    PS4_Remote_SetKeys(keys);
 +}
 +
 +void PS4_Remote_Quit(void)
 +{
-+    PS4_Remote_SetButtons(0);
++    Uint8 keys[SDL_NUM_SCANCODES];
++
++    SDL_zeroa(keys);
++    PS4_Remote_SetKeys(keys);
 +
 +    if (remote_handle >= 0) {
 +        scePadClose(remote_handle);
@@ -1019,7 +1344,7 @@ index 000000000..39bb3ca7a
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/ps4/SDL_ps4remote.h b/src/video/ps4/SDL_ps4remote.h
 new file mode 100644
-index 000000000..ef373e81d
+index 0000000..ef373e8
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4remote.h
 @@ -0,0 +1,32 @@
@@ -1057,10 +1382,10 @@ index 000000000..ef373e81d
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/ps4/SDL_ps4video.c b/src/video/ps4/SDL_ps4video.c
 new file mode 100644
-index 000000000..a1bdbcf53
+index 0000000..eecd5e4
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4video.c
-@@ -0,0 +1,227 @@
+@@ -0,0 +1,242 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
@@ -1105,6 +1430,10 @@ index 000000000..a1bdbcf53
 +#include "SDL_ps4remote.h"
 +#include "SDL_ps4vulkan.h"
 +
++/* The display's size, as Mesa's VideoOut mode is. */
++static int ps4_display_w = PS4_DISPLAY_WIDTH;
++static int ps4_display_h = PS4_DISPLAY_HEIGHT;
++
 +static int PS4_VideoInit(_THIS)
 +{
 +    SDL_DisplayMode mode;
@@ -1113,10 +1442,21 @@ index 000000000..a1bdbcf53
 +       has something on the screen to show instead. */
 +    sceSystemServiceHideSplashScreen();
 +
++    /* Mesa makes its VideoOut mode 3840x2160 where the screen is 4K, so
++       the display, and every window on it, is that size: a program that
++       sizes what it draws by its window or the display fills the screen
++       at either size. */
++#ifdef SDL_VIDEO_VULKAN
++    if (!PS4_Vulkan_GetDisplaySize(&ps4_display_w, &ps4_display_h)) {
++        SDL_LogDebug(SDL_LOG_CATEGORY_VIDEO, "ps4: display size unknown, assuming %dx%d",
++                     PS4_DISPLAY_WIDTH, PS4_DISPLAY_HEIGHT);
++    }
++#endif
++
 +    SDL_zero(mode);
 +    mode.format = SDL_PIXELFORMAT_ARGB8888; /* VideoOut's B8G8R8A8 */
-+    mode.w = PS4_DISPLAY_WIDTH;
-+    mode.h = PS4_DISPLAY_HEIGHT;
++    mode.w = ps4_display_w;
++    mode.h = ps4_display_h;
 +    mode.refresh_rate = PS4_DISPLAY_REFRESH_RATE;
 +
 +    if (SDL_AddBasicVideoDisplay(&mode) < 0) {
@@ -1159,7 +1499,7 @@ index 000000000..a1bdbcf53
 +    window->x = 0;
 +    window->y = 0;
 +    SDL_SendWindowEvent(window, SDL_WINDOWEVENT_RESIZED,
-+                        PS4_DISPLAY_WIDTH, PS4_DISPLAY_HEIGHT);
++                        ps4_display_w, ps4_display_h);
 +}
 +
 +static int PS4_CreateWindow(_THIS, SDL_Window *window)
@@ -1290,10 +1630,10 @@ index 000000000..a1bdbcf53
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/ps4/SDL_ps4video.h b/src/video/ps4/SDL_ps4video.h
 new file mode 100644
-index 000000000..b0c0fdc70
+index 0000000..d3ba68e
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4video.h
-@@ -0,0 +1,58 @@
+@@ -0,0 +1,63 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
@@ -1326,7 +1666,9 @@ index 000000000..b0c0fdc70
 +#endif
 +
 +/* The display: Mesa's one VideoOut mode, which its EGL platform and its
-+   VK_KHR_display present in, 1920x1080 at 59.94 Hz. */
++   VK_KHR_display present in, at 59.94 Hz: 3840x2160 where VideoOut drives
++   a 4K output (a PS4 Pro in NEO mode, or a PS5), else 1920x1080 (see
++   PS4_VideoInit()). */
 +#define PS4_DISPLAY_WIDTH        1920
 +#define PS4_DISPLAY_HEIGHT       1080
 +#define PS4_DISPLAY_REFRESH_RATE 60
@@ -1335,6 +1677,9 @@ index 000000000..b0c0fdc70
 +{
 +#ifdef SDL_VIDEO_OPENGL_EGL
 +    EGLSurface egl_surface;
++    /* The surface is in HDR10; the config and the display can give it. */
++    SDL_bool hdr;
++    SDL_bool can_hdr;
 +#endif
 +    int unused;
 +} SDL_WindowData;
@@ -1354,10 +1699,10 @@ index 000000000..b0c0fdc70
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/ps4/SDL_ps4vulkan.c b/src/video/ps4/SDL_ps4vulkan.c
 new file mode 100644
-index 000000000..605829ab2
+index 0000000..3fe25ee
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4vulkan.c
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,223 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
@@ -1490,6 +1835,83 @@ index 000000000..605829ab2
 +                                                   extensions);
 +}
 +
++/* The size of Mesa's one VideoOut mode: 3840x2160 where VideoOut drives a
++   4K output and takes framebuffers of that size, else 1920x1080. Mesa
++   decides once per process, at the first VK_KHR_display query, which this
++   is; its EGL platform and every later swapchain go by the same decision.
++   False when Vulkan cannot say. */
++SDL_bool PS4_Vulkan_GetDisplaySize(int *w, int *h)
++{
++    static const char *const extensions[] = {
++        VK_KHR_SURFACE_EXTENSION_NAME,
++        VK_KHR_DISPLAY_EXTENSION_NAME
++    };
++    const char *path = SDL_getenv("SDL_VULKAN_LIBRARY");
++    PFN_vkGetInstanceProcAddr vkGetInstanceProcAddr;
++    PFN_vkCreateInstance vkCreateInstance;
++    PFN_vkDestroyInstance vkDestroyInstance = NULL;
++    PFN_vkEnumeratePhysicalDevices vkEnumeratePhysicalDevices;
++    PFN_vkGetPhysicalDeviceDisplayPropertiesKHR vkGetPhysicalDeviceDisplayPropertiesKHR;
++    VkApplicationInfo app_info;
++    VkInstanceCreateInfo create_info;
++    VkInstance instance = VK_NULL_HANDLE;
++    VkPhysicalDevice physical_device;
++    VkDisplayPropertiesKHR display;
++    uint32_t count;
++    SDL_bool found = SDL_FALSE;
++    void *library;
++
++    /* Never unloaded: see PS4_Vulkan_UnloadLibrary(). */
++    library = SDL_LoadObject(path ? path : PS4_VULKAN_LIBRARY);
++    if (!library) {
++        return SDL_FALSE;
++    }
++    vkGetInstanceProcAddr = (PFN_vkGetInstanceProcAddr)SDL_LoadFunction(library, "vkGetInstanceProcAddr");
++    if (!vkGetInstanceProcAddr) {
++        return SDL_FALSE;
++    }
++    vkCreateInstance = (PFN_vkCreateInstance)vkGetInstanceProcAddr(VK_NULL_HANDLE, "vkCreateInstance");
++    if (!vkCreateInstance) {
++        return SDL_FALSE;
++    }
++
++    SDL_zero(app_info);
++    app_info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
++    app_info.pEngineName = "SDL";
++    app_info.apiVersion = VK_API_VERSION_1_0;
++    SDL_zero(create_info);
++    create_info.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
++    create_info.pApplicationInfo = &app_info;
++    create_info.enabledExtensionCount = SDL_arraysize(extensions);
++    create_info.ppEnabledExtensionNames = extensions;
++    if (vkCreateInstance(&create_info, NULL, &instance) != VK_SUCCESS) {
++        return SDL_FALSE;
++    }
++
++    vkDestroyInstance = (PFN_vkDestroyInstance)vkGetInstanceProcAddr(instance, "vkDestroyInstance");
++    vkEnumeratePhysicalDevices = (PFN_vkEnumeratePhysicalDevices)
++        vkGetInstanceProcAddr(instance, "vkEnumeratePhysicalDevices");
++    vkGetPhysicalDeviceDisplayPropertiesKHR = (PFN_vkGetPhysicalDeviceDisplayPropertiesKHR)
++        vkGetInstanceProcAddr(instance, "vkGetPhysicalDeviceDisplayPropertiesKHR");
++    if (vkDestroyInstance && vkEnumeratePhysicalDevices && vkGetPhysicalDeviceDisplayPropertiesKHR) {
++        count = 1;
++        if (vkEnumeratePhysicalDevices(instance, &count, &physical_device) >= 0 && count == 1) {
++            count = 1;
++            if (vkGetPhysicalDeviceDisplayPropertiesKHR(physical_device, &count, &display) >= 0 &&
++                count == 1 && display.physicalResolution.width > 0 &&
++                display.physicalResolution.height > 0) {
++                *w = (int)display.physicalResolution.width;
++                *h = (int)display.physicalResolution.height;
++                found = SDL_TRUE;
++            }
++        }
++    }
++    if (vkDestroyInstance) {
++        vkDestroyInstance(instance, NULL);
++    }
++    return found;
++}
++
 +SDL_bool PS4_Vulkan_CreateSurface(_THIS, SDL_Window *window,
 +                                  VkInstance instance, VkSurfaceKHR *surface)
 +{
@@ -1506,10 +1928,10 @@ index 000000000..605829ab2
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/video/ps4/SDL_ps4vulkan.h b/src/video/ps4/SDL_ps4vulkan.h
 new file mode 100644
-index 000000000..efce3a15e
+index 0000000..193d8fc
 --- /dev/null
 +++ b/src/video/ps4/SDL_ps4vulkan.h
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,43 @@
 +/*
 +  Simple DirectMedia Layer
 +  Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>
@@ -1544,6 +1966,7 @@ index 000000000..efce3a15e
 +extern void PS4_Vulkan_UnloadLibrary(_THIS);
 +extern SDL_bool PS4_Vulkan_GetInstanceExtensions(_THIS, SDL_Window *window,
 +                                                 unsigned *count, const char **names);
++extern SDL_bool PS4_Vulkan_GetDisplaySize(int *w, int *h);
 +extern SDL_bool PS4_Vulkan_CreateSurface(_THIS, SDL_Window *window,
 +                                         VkInstance instance, VkSurfaceKHR *surface);
 +

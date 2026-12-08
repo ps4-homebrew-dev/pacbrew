@@ -1,7 +1,7 @@
-From 52a6ac77ebf7ed2b639789d03d8f4410b33660ad Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 01/12] build: add -Dradv-winsys=ps4, and build the AMD code
+Subject: [PATCH 01/13] build: add -Dradv-winsys=ps4, and build the AMD code
  without DRM
 
 -Dradv-winsys selects the kernel interface RADV uses: amdgpu (the
@@ -328,3 +328,6 @@ index 23b375f..53e8149 100644
        cpu_params = (struct wsi_cpu_image_params) {
           .base.image_type = WSI_IMAGE_TYPE_CPU,
        };
+-- 
+2.43.0
+

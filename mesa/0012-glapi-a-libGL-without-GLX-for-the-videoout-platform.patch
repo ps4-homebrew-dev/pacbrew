@@ -1,7 +1,7 @@
-From 057a52113c5a0abf92fea004e076cc595d2b4f62 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 12/12] glapi: a libGL without GLX for the videoout platform
+Subject: [PATCH 12/13] glapi: a libGL without GLX for the videoout platform
 
 Desktop GL software expects a libGL.so.1 with the GL entry points and
 glXGetProcAddress(ARB). Build one on top of EGL for the videoout
@@ -95,3 +95,6 @@ index c36f44b..e14a262 100644
  if with_gallium
    if with_glx == 'dri' or with_platform_x11
      subdir('gallium/targets/dril')
+-- 
+2.43.0
+

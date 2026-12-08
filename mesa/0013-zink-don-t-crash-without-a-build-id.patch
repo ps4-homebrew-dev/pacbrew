@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Mon, 7 Dec 2026 21:00:00 +0000
-Subject: [PATCH 17/17] zink: don't crash without a build-id
+Subject: [PATCH 13/13] zink: don't crash without a build-id
 
 Where dl_iterate_phdr() exists, disk_cache_init() hashes in the
 build-id of the module, and dereferences the note even when
@@ -9,10 +9,14 @@ build_id_find_nhdr_for_addr() finds none (the assert is compiled out).
 The PS4's modules have no build-id, so EGL crashed while creating the
 screen. Skip the build-id where there is none.
 ---
+ src/gallium/drivers/zink/zink_screen.c | 13 +++++++++----
+ 1 file changed, 9 insertions(+), 4 deletions(-)
+
 diff --git a/src/gallium/drivers/zink/zink_screen.c b/src/gallium/drivers/zink/zink_screen.c
+index 65b7970..8b791e5 100644
 --- a/src/gallium/drivers/zink/zink_screen.c
 +++ b/src/gallium/drivers/zink/zink_screen.c
-@@ -315,12 +315,17 @@
+@@ -315,12 +315,17 @@ disk_cache_init(struct zink_screen *screen)
     _mesa_blake3_init(&ctx);
  
  #if HAVE_BUILD_ID

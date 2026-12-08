@@ -1,7 +1,7 @@
-From 155d483bce7fce389397305d2d689710352b02cc Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 04/12] radv: handle winsyses without some amdgpu capabilities
+Subject: [PATCH 04/13] radv: handle winsyses without some amdgpu capabilities
 
 New radeon_info flags, always set for amdgpu:
 - has_external_fd: memory and syncs can be shared as file descriptors;
@@ -305,3 +305,6 @@ index 3e88dda..85699b2 100644
  static inline bool
  radv_dedicated_sparse_queue_enabled(const struct radv_physical_device *pdev)
  {
+-- 
+2.43.0
+

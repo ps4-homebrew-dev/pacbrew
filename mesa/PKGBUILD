@@ -1,6 +1,6 @@
 pkgname=ps4-homebrew-mesa
 pkgver=26.2.0
-pkgrel=18
+pkgrel=19
 pkgdesc="Open-source Vulkan and OpenGL drivers for the PS4 (RADV, VK_KHR_display on VideoOut; zink, EGL, OpenGL and OpenGL ES on it)"
 url="https://www.mesa3d.org/"
 arch=('any')
@@ -22,34 +22,22 @@ source=("https://mesa.freedesktop.org/archive/mesa-${pkgver}.tar.xz"
 	"0010-zink-destroy-the-resource-object-s-copy-lock.patch"
 	"0011-egl-add-the-videoout-platform.patch"
 	"0012-glapi-a-libGL-without-GLX-for-the-videoout-platform.patch"
-	"0013-radv-ps4-wsi-videoout-support-the-PS4-Pro-s-NEO-mode.patch"
-	"0014-radv-ps4-load-the-GNM-driver-for-the-GPU-mode.patch"
-	"0015-radv-ps4-set-up-the-GPU-like-the-GNM-driver-does-in-.patch"
-	"0016-wsi-videoout-4K-output-where-VideoOut-drives-a-4K-sc.patch"
-	"0017-zink-don-t-crash-without-a-build-id.patch"
-	"0018-wsi-videoout-10-bit-and-HDR10-framebuffers.patch"
-	"0019-egl-videoout-zink-10-bit-and-HDR10-window-surfaces.patch")
+	"0013-zink-don-t-crash-without-a-build-id.patch")
 
 sha256sums=('efd4bb08cdb7c365a812cd4e6c9202ab55b2f22cdcd13c7d6c4f9647b799a4ef'
-	    '1d3bade67eb825badaede06aa29b08745214c955c49dea22596218fbe2742072'
-	    'be3145ba141141fd7e9fa951ef7d665216d367b1f24a426337280f16ad24dd2e'
-	    '0222b6264437f707081b38571da6f811e1b31946944e5a7552d813fc47903501'
-	    'd0fd9e36e07c6d9229a945b0679f669c84a6159c80d2b43ba4b143edc04bc6a5'
-	    '7d31857f4eb2c8f174275c91f777ca8d76c3e1586feed861b51df963c604eb87'
-	    'dfa925094b19797021c4462625406903d082d8e37256b647369c085755be87c4'
-	    '42233484dbe0bf33f1361aa07eb9a1488f1c3adf647f91b28a2ab70045529758'
-	    '1c9d2f45b9406724625954aae017b8cdff261f1abe9b670406c10dbf18fe850c'
-	    '0457a51a62f1292bafd168b762e6176219a2aa1244ea83a531cb36ce5d1d8e5b'
-	    'e196ea1a48b95af9501fb5a921a817ef8e0679ac74be0db7bdce3119f2d5f03e'
-	    'a600545fabf74b7bbb45208be030e57d3bd6047cae269813b31123e980a51540'
-	    '44ecf4d3fdd5fb7fa60d2b3b0989770d25699ca8d726c77da2719c64763a7046'
-	    '80f8db313b4a2c911dccf5afb00488af04a5224534683989ae5f635f9ab34df2'
-	    '36e2b7d830a505326491a9723f1a0b32e77a540854241237fefa461e99f47a44'
-	    '2f22d033493ee9f87e2e66b34a5116fcbce5bd46f9fac6e8bce2df5f87b01d91'
-	    '44876ab32510f7a3e57e21d0f2a537dfc80b8d181e6971aafc36e04cc9f65253'
-	    'ecd8f8e51d9a349bcb136e57c21446fe5a343d7532f6cfca88dca3e1a313dcd4'
-	    '8527b445f41ac852d60481396fa39259cbe6aa29b678653f038c83a3fbde2ceb'
-	    '662f922465a44fcaf888fcac0e61c6d705d91a0b968803c6b54a01943cb0f3f6')
+	    'c24c288241fe673ab8c89fb88b8c541e83e17970a3a6db21f55e6966f4b7d148'
+	    '4d2fd4dce2cceec5ad64eee5d8d0c7e9bd425b5e972d33dcda5c65b8e704192a'
+	    '4c4a0ab9ac3a6d6503aa63a3e3dff39a65d01bd4e2bc88e5a65a185df5936f6b'
+	    'e7f6097d614f6ea5f9ec7b837a3bbfd3431c00855a7391cff8271278444bef87'
+	    '3701fa2c988fcf3bd067a2c5965ac374a5f71ada87d81dcd63cd79f600a38ab0'
+	    '4ea3242d266734e6d4beb373b4708cb8b55e8c06f5969f3a00a6515cb0f2271f'
+	    'b60857ab7a958b072eae7ad3b795bccaf1959a8c6a854a36397a67cc16b6845d'
+	    '25ea415f1cfcfa04c4b64d2d4df59960e2d08e04daa8f4c67cdedcbdb00374d8'
+	    'df9e92245a1cac26375f766d7ae3cc1481ceb605e23efaf3d9794f6e4608041a'
+	    'c7ecbcadbc06b0d96440b0aab3ed3acca6781a93e9f363ea9807a292d9f4a025'
+	    'fb37d9bf68ea138d81ee167105734e9fc6791a4aba87a91bd073b0b7b8304cc3'
+	    '3bfea6e21945cb3dda9d6d2a35b347763d64c4058e5d566836708fc274d97d95'
+	    '3990f4309be9add23ce5062aa109090cc3c1ba60fbf2bc144e1b6ae5126130f4')
 
 export PS4_HOMEBREW_SDK="${PS4_HOMEBREW_SDK:-/opt/ps4-homebrew-sdk}"
 

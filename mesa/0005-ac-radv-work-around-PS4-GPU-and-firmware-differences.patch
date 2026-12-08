@@ -1,7 +1,7 @@
-From 07760af4c4e769b815269fe1c84c312b450474a6 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 05/12] ac, radv: work around PS4 GPU and firmware differences
+Subject: [PATCH 05/13] ac, radv: work around PS4 GPU and firmware differences
 
 The PS4's system software sets up the GPU differently from the amdgpu
 kernel:
@@ -512,3 +512,6 @@ index 93f71ec..56a8693 100644
     /* Sanitize scratch size information. */
     needs.scratch_waves =
        needs.scratch_size_per_wave ? MIN2(needs.scratch_waves, UINT32_MAX / needs.scratch_size_per_wave) : 0;
+-- 
+2.43.0
+

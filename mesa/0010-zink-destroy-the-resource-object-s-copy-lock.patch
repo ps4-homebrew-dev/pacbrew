@@ -1,7 +1,7 @@
-From 0c061e9f9544066ac8a079243cc768cbfc5b34d7 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 10/12] zink: destroy the resource object's copy lock
+Subject: [PATCH 10/13] zink: destroy the resource object's copy lock
 
 On the PS4 every pthread rwlock takes memory from a small fixed pool
 until it is destroyed, and leaking them ran it out.
@@ -23,3 +23,6 @@ index c37fa55..65b8b58 100644
     if (!obj->dt && zink_debug & ZINK_DEBUG_MEM)
        zink_debug_mem_del(screen, obj->bo);
     for (unsigned i = 0; i < ARRAY_SIZE(obj->copies); i++)
+-- 
+2.43.0
+

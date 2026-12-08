@@ -1,7 +1,7 @@
-From f625a8d087ed58fc136ecbde89838a709bad527c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Fri, 23 Oct 2026 22:14:47 +0000
-Subject: [PATCH 02/12] util, vulkan: support the PS4's libc and FreeBSD 9
+Subject: [PATCH 02/13] util, vulkan: support the PS4's libc and FreeBSD 9
  kernel
 
 - futex: FreeBSD 9's UMTX_OP_WAIT_UINT takes a relative timeout.
@@ -291,3 +291,6 @@ index 1b422dc..9c52ed8 100644
        clockid = CLOCK_MONOTONIC_FAST;
        break;
  #else
+-- 
+2.43.0
+

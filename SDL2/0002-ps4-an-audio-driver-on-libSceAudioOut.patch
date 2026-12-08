@@ -1,7 +1,7 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: =?UTF-8?q?John=20T=C3=B6rnblom?= <john.tornblom@gmail.com>
 Date: Sun, 18 Oct 2026 15:01:22 +0000
-Subject: [PATCH] ps4: an audio driver on libSceAudioOut
+Subject: [PATCH 2/4] ps4: an audio driver on libSceAudioOut
 
 Audio out on libSceAudioOut's main port, in two buffers: 48 kHz, 16-bit or
 float samples, mono, stereo or 7.1 (in SDL's channel order), from 256 to
@@ -10,7 +10,6 @@ stereo. The SDK has no link stubs for libSceAudioOut, so the driver loads
 it with libSceSysmodule when it starts.
 
 Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
-Claude-Session: https://claude.ai/code/session_018H1dHz3GdyTDdPL1TtZf9k
 ---
  CMakeLists.txt               |   6 +
  include/SDL_config.h.cmake   |   1 +
@@ -23,7 +22,7 @@ Claude-Session: https://claude.ai/code/session_018H1dHz3GdyTDdPL1TtZf9k
  create mode 100644 src/audio/ps4/SDL_ps4audio.h
 
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index 353cc5800..d099c8ad4 100644
+index 353cc58..d099c8a 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -1494,6 +1494,12 @@ elseif(PS4)
@@ -40,7 +39,7 @@ index 353cc5800..d099c8ad4 100644
      set(SDL_FILESYSTEM_PS4 1)
      file(GLOB PS4_FILESYSTEM_SOURCES ${SDL2_SOURCE_DIR}/src/filesystem/ps4/*.c)
 diff --git a/include/SDL_config.h.cmake b/include/SDL_config.h.cmake
-index a8e3c3592..9a63979c0 100644
+index a8e3c35..9a63979 100644
 --- a/include/SDL_config.h.cmake
 +++ b/include/SDL_config.h.cmake
 @@ -329,6 +329,7 @@
@@ -52,7 +51,7 @@ index a8e3c3592..9a63979c0 100644
  
  /* Enable various input drivers */
 diff --git a/src/audio/SDL_audio.c b/src/audio/SDL_audio.c
-index 1ab847aa4..c1268bb16 100644
+index 1ab847a..c1268bb 100644
 --- a/src/audio/SDL_audio.c
 +++ b/src/audio/SDL_audio.c
 @@ -105,6 +105,9 @@ static const AudioBootStrap *const bootstrap[] = {
@@ -66,7 +65,7 @@ index 1ab847aa4..c1268bb16 100644
      &PSPAUDIO_bootstrap,
  #endif
 diff --git a/src/audio/SDL_sysaudio.h b/src/audio/SDL_sysaudio.h
-index 6e8de5291..adabe519e 100644
+index 6e8de52..adabe51 100644
 --- a/src/audio/SDL_sysaudio.h
 +++ b/src/audio/SDL_sysaudio.h
 @@ -204,6 +204,7 @@ extern AudioBootStrap aaudio_bootstrap;
@@ -79,7 +78,7 @@ index 6e8de5291..adabe519e 100644
  extern AudioBootStrap N3DSAUDIO_bootstrap;
 diff --git a/src/audio/ps4/SDL_ps4audio.c b/src/audio/ps4/SDL_ps4audio.c
 new file mode 100644
-index 000000000..b6a6cb8cf
+index 0000000..b6a6cb8
 --- /dev/null
 +++ b/src/audio/ps4/SDL_ps4audio.c
 @@ -0,0 +1,237 @@
@@ -322,7 +321,7 @@ index 000000000..b6a6cb8cf
 +/* vi: set ts=4 sw=4 expandtab: */
 diff --git a/src/audio/ps4/SDL_ps4audio.h b/src/audio/ps4/SDL_ps4audio.h
 new file mode 100644
-index 000000000..8ca89d57e
+index 0000000..8ca89d5
 --- /dev/null
 +++ b/src/audio/ps4/SDL_ps4audio.h
 @@ -0,0 +1,42 @@
