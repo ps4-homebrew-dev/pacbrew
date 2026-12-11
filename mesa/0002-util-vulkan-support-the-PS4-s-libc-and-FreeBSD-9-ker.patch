@@ -21,11 +21,12 @@ Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
  src/amd/vulkan/radv_pipeline.c         |  4 ++++
  src/amd/vulkan/tools/radv_debug_hang.c |  9 ++++++--
  src/util/futex.c                       | 31 ++++++++++++++++++++++++++
+ src/util/u_cpu_detect.c                |  4 +++-
  src/util/memstream.c                   | 25 ++++++++++++++++-----
  src/util/memstream.h                   |  9 +++++++-
  src/util/os_file.c                     |  4 ++--
  src/vulkan/runtime/vk_device.c         |  2 +-
- 9 files changed, 75 insertions(+), 12 deletions(-)
+ 10 files changed, 78 insertions(+), 13 deletions(-)
 
 diff --git a/meson.build b/meson.build
 index d912730..1926c71 100644
@@ -162,6 +163,22 @@ index df3e949..ccb5871 100644
  #elif defined(__OpenBSD__)
  
  #include <sys/futex.h>
+diff --git a/src/util/u_cpu_detect.c b/src/util/u_cpu_detect.c
+index 451881d..3573ee4 100644
+--- a/src/util/u_cpu_detect.c
++++ b/src/util/u_cpu_detect.c
+@@ -780,7 +780,9 @@ _util_cpu_detect_once(void)
+       available_cpus = MAX2(1, system_info.dwNumberOfProcessors);
+    }
+ #elif DETECT_OS_POSIX
+-#  if defined(HAS_SCHED_GETAFFINITY)
++   /* The PS4's libc declares sched_getaffinity() but not CPU_COUNT(); let the
++    * _SC_NPROCESSORS_ONLN fallback below count the CPUs. */
++#  if defined(HAS_SCHED_GETAFFINITY) && !defined(__ORBIS__)
+    {
+       /* sched_setaffinity() can be used to further restrict the number of
+        * CPUs on which the process can run.  Use sched_getaffinity() to
+
 diff --git a/src/util/memstream.c b/src/util/memstream.c
 index bd909b7..dbcb88f 100644
 --- a/src/util/memstream.c

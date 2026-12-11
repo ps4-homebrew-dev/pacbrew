@@ -1,6 +1,6 @@
 pkgname=ps4-homebrew-mesa
 pkgver=26.2.0
-pkgrel=19
+pkgrel=20
 pkgdesc="Open-source Vulkan and OpenGL drivers for the PS4 (RADV, VK_KHR_display on VideoOut; zink, EGL, OpenGL and OpenGL ES on it)"
 url="https://www.mesa3d.org/"
 arch=('any')
@@ -26,7 +26,7 @@ source=("https://mesa.freedesktop.org/archive/mesa-${pkgver}.tar.xz"
 
 sha256sums=('efd4bb08cdb7c365a812cd4e6c9202ab55b2f22cdcd13c7d6c4f9647b799a4ef'
 	    'c24c288241fe673ab8c89fb88b8c541e83e17970a3a6db21f55e6966f4b7d148'
-	    '4d2fd4dce2cceec5ad64eee5d8d0c7e9bd425b5e972d33dcda5c65b8e704192a'
+	    '1ce35d0e5730725e31451bf5b5bdf992c9c31d9442399e010959e2d324458e66'
 	    '4c4a0ab9ac3a6d6503aa63a3e3dff39a65d01bd4e2bc88e5a65a185df5936f6b'
 	    'e7f6097d614f6ea5f9ec7b837a3bbfd3431c00855a7391cff8271278444bef87'
 	    '3701fa2c988fcf3bd067a2c5965ac374a5f71ada87d81dcd63cd79f600a38ab0'
