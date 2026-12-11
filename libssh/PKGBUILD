@@ -1,13 +1,15 @@
 pkgname=ps4-homebrew-libssh
 pkgver=0.12.2
-pkgrel=1
+pkgrel=2
 pkgdesc='Library for accessing ssh client services through C libraries'
 url='https://www.libssh.org/'
 license=('LGPL-2.1-or-later')
 arch=('any')
 options=(!strip !libtool staticlibs)
-source=("https://www.libssh.org/files/${pkgver%.*}/libssh-${pkgver}.tar.xz")
-sha256sums=('49560f677d96e3706a904ac2de1116e25f3680937d51e5c92198fcba4a1c1e9f')
+source=("https://www.libssh.org/files/${pkgver%.*}/libssh-${pkgver}.tar.xz"
+       '0001-fix-sftp-stall-when-using-scp.patch')
+sha256sums=('49560f677d96e3706a904ac2de1116e25f3680937d51e5c92198fcba4a1c1e9f'
+	   'c73756573e79fcb9476613a13d7b22d1251a9d200a6ad0736a8d4362b95502d9')
 groups=('ps4-homebrew-dev')
 depends=('ps4-homebrew-zlib' 'ps4-homebrew-openssl')
 makedepends=('ps4-homebrew-sdk')
@@ -16,6 +18,8 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+    cd "${srcdir}/libssh-${pkgver}"
+    patch -Np1 -i "${srcdir}/0001-fix-sftp-stall-when-using-scp.patch"
 }
 
 build() {

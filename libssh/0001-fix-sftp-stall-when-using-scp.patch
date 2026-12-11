@@ -1,0 +1,166 @@
+--- a/src/sftp.c
++++ b/src/sftp.c
+@@ -408,19 +408,31 @@
+     }
+ 
+     data_offset = sizeof(uint32_t) + sizeof(uint8_t);
+-    /* not enough bytes to read */
++    /* The length/type header is not complete yet: wait for more data */
+     if (len < data_offset) {
+-        return SSH_ERROR;
++        return 0;
+     }
+ 
+     payload_len = PULL_BE_U32(data, 0);
+-    packet->type = PULL_BE_U8(data, 4);
+ 
+     /* We should check the legality of payload length */
+-    if (payload_len > len - sizeof(uint32_t) || payload_len < sizeof(uint8_t)) {
++    if (payload_len < sizeof(uint8_t) || payload_len > MAX_PACKET_LEN) {
+         return SSH_ERROR;
+     }
+ 
++    /* The packet is not complete yet (it is split over several channel data
++     * packets): report "nothing decoded" and wait for the rest of it. */
++    if (payload_len > len - sizeof(uint32_t)) {
++        return 0;
++    }
++
++    packet->type = PULL_BE_U8(data, 4);
++
++    /* Drop anything a previous message left unparsed (e.g. the arguments of
++     * an unsupported extended request), it would be mistaken for the start of
++     * this packet below. */
++    ssh_buffer_reinit(packet->payload);
++
+     to_read = payload_len - sizeof(uint8_t);
+     rc = ssh_buffer_add_data(packet->payload,
+                              (void*)((uint8_t *)data + data_offset),
+--- a/src/sftpserver.c
++++ b/src/sftpserver.c
+@@ -2093,6 +2093,27 @@
+     return SSH_ERROR;
+ }
+ 
++/* Rough upper bound of the reply size, so that we never have to block waiting
++ * for the client to grow the channel window while inside the data callback. */
++static bool
++sftp_reply_fits_window(ssh_channel channel, sftp_client_message msg)
++{
++    uint32_t need;
++
++    switch (msg->type) {
++    case SSH_FXP_READ:
++        need = msg->len + 64;
++        break;
++    case SSH_FXP_READDIR:
++        need = 32768;
++        break;
++    default:
++        need = 8192;
++        break;
++    }
++    return ssh_channel_window_size(channel) >= need;
++}
++
+ /**
+  * @brief Default data callback for sftp server
+  *
+@@ -2131,8 +2152,20 @@
+         if (decode_len == SSH_ERROR) {
+             return SSH_ERROR;
+         }
++        if (decode_len == 0) {
++            /* Incomplete packet: keep it buffered until the rest arrives */
++            break;
++        }
+ 
+         msg = sftp_get_client_message_from_packet(sftp);
++        if (msg != NULL && !sftp_reply_fits_window(sftp->channel, msg)) {
++            /* Do not block inside the callback waiting for a window adjust:
++             * the recursive poll cannot read it.  Leave this request in the
++             * buffer, it is resumed when the window grows. */
++            sftp_client_message_free(msg);
++            ssh_buffer_reinit(sftp->read_packet->payload);
++            break;
++        }
+         rc = process_client_message(msg);
+         sftp_client_message_free(msg);
+         if (rc != SSH_OK) {
+@@ -2147,7 +2180,8 @@
+         data = (uint8_t *)data + decode_len;
+     } while (undecoded_len > 0);
+ 
+-    return len;
++    /* Only report the bytes of completely processed packets as consumed */
++    return (int)(len - undecoded_len);
+ }
+ #else
+ /* Not available on Windows for now */
+--- a/src/channels.c
++++ b/src/channels.c
+@@ -539,6 +539,43 @@
+     return channel;
+ }
+ 
++/* Give the data callbacks another chance at data they left in the buffer
++ * (e.g. because they could not answer without blocking on a closed window). */
++static void channel_resume_buffered_data(ssh_channel channel)
++{
++    ssh_session session = channel->session;
++    ssh_buffer buf = channel->stdout_buffer;
++    int rest;
++
++    if (buf == NULL || ssh_buffer_get_len(buf) == 0) {
++        return;
++    }
++
++    ssh_callbacks_iterate(channel->callbacks,
++                          ssh_channel_callbacks,
++                          channel_data_function) {
++        if (ssh_buffer_get(buf) == NULL) {
++            break;
++        }
++        rest = ssh_callbacks_iterate_exec(channel_data_function,
++                                          session,
++                                          channel,
++                                          ssh_buffer_get(buf),
++                                          ssh_buffer_get_len(buf),
++                                          0);
++        if (rest > 0) {
++            if (channel->counter != NULL) {
++                channel->counter->in_bytes += rest;
++            }
++            ssh_buffer_pass_bytes(buf, rest);
++            if (grow_window(session, channel) == SSH_ERROR) {
++                return;
++            }
++        }
++    }
++    ssh_callbacks_iterate_end();
++}
++
+ SSH_PACKET_CALLBACK(channel_rcv_change_window)
+ {
+     ssh_channel channel = NULL;
+@@ -595,6 +632,10 @@
+                                    channel->remote_window);
+     }
+ 
++    if (bytes > 0) {
++        channel_resume_buffered_data(channel);
++    }
++
+     return SSH_PACKET_USED;
+ }
+ 
+--- a/examples/sample_sftpserver.c
++++ b/examples/sample_sftpserver.c
+@@ -390,6 +390,7 @@
+     } while (ssh_channel_is_open(sdata.channel) &&
+              !ssh_channel_is_eof(sdata.channel));
+ 
++    ssh_channel_request_send_exit_status(sdata.channel, 0);
+     ssh_channel_send_eof(sdata.channel);
+     ssh_channel_close(sdata.channel);
+ 
