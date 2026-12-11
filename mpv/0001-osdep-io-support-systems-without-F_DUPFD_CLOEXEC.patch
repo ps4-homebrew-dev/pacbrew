@@ -1,0 +1,19 @@
+--- a/osdep/io.c
++++ b/osdep/io.c
+@@ -122,7 +122,16 @@
+ #ifndef _WIN32
+ int mp_dup_cloexec(int fd)
+ {
++#ifdef F_DUPFD_CLOEXEC
+     return fcntl(fd, F_DUPFD_CLOEXEC, 0);
++#else
++    int nfd = dup(fd);
++    if (nfd >= 0 && !mp_set_cloexec(nfd)) {
++        close(nfd);
++        return -1;
++    }
++    return nfd;
++#endif
+ }
+ 
+ int mp_make_cloexec_pipe(int pipes[2])

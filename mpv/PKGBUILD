@@ -1,13 +1,15 @@
 pkgname=ps4-homebrew-mpv
 pkgver=0.42.0
-pkgrel=1
+pkgrel=2
 pkgdesc='a free, open source, and cross-platform media player'
 url='https://mpv.io/'
 arch=('any')
 license=('GPL-2.0-or-later AND LGPL-2.1-or-later')
 options=(!strip !libtool staticlibs)
-source=("https://github.com/mpv-player/mpv/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd')
+source=("https://github.com/mpv-player/mpv/archive/refs/tags/v$pkgver.tar.gz"
+	'0001-osdep-io-support-systems-without-F_DUPFD_CLOEXEC.patch')
+sha256sums=('bcfebbfa2b65a6d88dc97ea18117831072373e38b5785a2afb874ed4df5070dd'
+	    '423b0379c9eba311b68f9131425103f576dea0e331adec86462ca3c2f436cc96')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk' 'ps4-homebrew-libcxx' 'ps4-homebrew-mesa'
 	    'ps4-homebrew-sdl2' 'ps4-homebrew-sdl2_image' 'ps4-homebrew-ffmpeg'
@@ -18,6 +20,8 @@ prepare() {
     if [ -z "${PS4_HOMEBREW_SDK}" ]; then
 	export PS4_HOMEBREW_SDK=/opt/ps4-homebrew-sdk
     fi
+    cd "${srcdir}/mpv-${pkgver}"
+    patch -Np1 -i "${srcdir}/0001-osdep-io-support-systems-without-F_DUPFD_CLOEXEC.patch"
 }
 
 build() {
