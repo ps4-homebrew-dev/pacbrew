@@ -1,8 +1,9 @@
-# Backport of libssh commits b5c3a3a (FSTAT, FSETSTAT) and aa5bebc (mode
-# bits only in SETSTAT), and the mode of a file created by OPEN taken from
-# the client only when it sends one (0666 otherwise, as in OpenSSH).
+# Backport of libssh commits b5c3a3a (FSTAT, FSETSTAT, using futimes()
+# instead of futimens() for older platforms) and aa5bebc (mode bits only in
+# SETSTAT), and the mode of a file created by OPEN taken from the client only
+# when it sends one (0666 otherwise, as in OpenSSH).
 diff --git a/src/sftpserver.c b/src/sftpserver.c
-index 53a8832..39c85b7 100644
+index 53a8832..e93a64e 100644
 --- a/src/sftpserver.c
 +++ b/src/sftpserver.c
 @@ -1081,6 +1081,8 @@ SSH_SFTP_CALLBACK(process_symlink);
@@ -49,7 +50,7 @@ index 53a8832..39c85b7 100644
          if (rv < 0) {
              int saved_errno = errno;
              SSH_LOG(SSH_LOG_PROTOCOL,
-@@ -1818,6 +1825,140 @@ process_setstat(sftp_client_message client_msg)
+@@ -1818,6 +1825,142 @@ process_setstat(sftp_client_message client_msg)
      return SSH_OK;
  }
  
@@ -166,17 +167,19 @@ index 53a8832..39c85b7 100644
 +    }
 +
 +    if (msg_flags & SSH_FILEXFER_ATTR_ACMODTIME) {
-+        struct timespec ts[2];
++        struct timeval tv[2];
 +
-+        ts[0].tv_sec = client_msg->attr->atime;
-+        ts[0].tv_nsec = 0;
-+        ts[1].tv_sec = client_msg->attr->mtime;
-+        ts[1].tv_nsec = 0;
++        /* futimes(), as utimes() in process_setstat(): SFTP v3 times are
++         * whole seconds, and not every platform has futimens() */
++        tv[0].tv_sec = client_msg->attr->atime;
++        tv[0].tv_usec = 0;
++        tv[1].tv_sec = client_msg->attr->mtime;
++        tv[1].tv_usec = 0;
 +
-+        rv = futimens(fd, ts);
++        rv = futimes(fd, tv);
 +        if (rv < 0) {
 +            int saved_errno = errno;
-+            SSH_LOG(SSH_LOG_PROTOCOL, "futimens failed: %s", strerror(saved_errno));
++            SSH_LOG(SSH_LOG_PROTOCOL, "futimes failed: %s", strerror(saved_errno));
 +            status = unix_errno_to_ssh_stat(saved_errno);
 +            sftp_reply_status(client_msg, status, NULL);
 +            return SSH_OK;
