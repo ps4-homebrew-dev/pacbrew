@@ -10,7 +10,7 @@ PKGS=(sdk openlibm zlib libcxx openmp bzip2 dht enet expat faad2
       libnfs libogg flac libpng libpsl libsamplerate libsmb2 libsodium
       libtheora libutp libvorbis lz4 miniupnpc mpg123 dav1d
       json-c libevent libjpeg-turbo libquickjs libvpx libwebp lua luajit
-      openssl curl libssh libssh2 opus libsndfile sqlite tinyxml2 xz file
+      ncurses openssl curl libssh libssh2 opus libsndfile sqlite tinyxml2 xz file
       libxml2 yaml-cpp zstd libarchive libzip glslang mesa glu glew vulkan-headers
       ffmpeg SDL2 SDL2_ttf SDL2_net SDL2_mixer SDL2_image SDL2_gfx SDL2_kitchensink
       openal physfs rmlui libplacebo mpv )
