@@ -11,8 +11,8 @@ sha256sums=('355b4cbbed880b0381a04c46617b7656e362585d52e9cf84a67e2009b749ff11')
 groups=('ps4-homebrew-dev')
 makedepends=('ps4-homebrew-sdk')
 
-# The PS4 has no terminfo database, so the entries of these terminals are
-# compiled into the library. A TERM not listed here fails to set up.
+# The PS4 has no terminfo database, so these terminals are compiled into
+# the library. A TERM not listed here fails to set up.
 _fallbacks=xterm-256color,xterm,xterm-color,screen-256color,screen
 _fallbacks+=,tmux-256color,tmux,linux,vt100,vt220,ansi,dumb
 
@@ -25,12 +25,11 @@ prepare() {
 build() {
     cd ncurses-$pkgver
 
-    # tic and infocmp for the build machine, from the same sources, to
-    # generate the fallback entries above
+    # tic and infocmp of the same version for the build machine, which
+    # compile the fallbacks
     mkdir -p build-host
     pushd build-host
-    ../configure --without-shared --without-cxx --without-ada \
-		 --without-tests --without-manpages --disable-db-install
+    ../configure
     make -C include
     make -C progs tic infocmp
     popd
@@ -40,14 +39,10 @@ build() {
     mkdir -p build-ps4
     cd build-ps4
     ../configure --prefix="${PREFIX}" --host=x86_64-pc-freebsd \
-		 --with-build-cc=cc \
-		 --with-normal --without-shared --without-debug \
-		 --without-cxx-binding --without-ada \
-		 --without-progs --without-tests --without-manpages \
-		 --enable-widec --enable-overwrite --enable-ext-colors \
-		 --enable-sigwinch \
-		 --disable-database --disable-db-install \
-		 --with-fallbacks="${_fallbacks}" \
+		 --with-build-cc=cc --without-shared --without-debug \
+		 --without-cxx-binding --without-ada --without-progs \
+		 --without-tests --without-manpages --enable-overwrite \
+		 --disable-database --with-fallbacks="${_fallbacks}" \
 		 --with-tic-path="${PWD}/../build-host/progs/tic" \
 		 --with-infocmp-path="${PWD}/../build-host/progs/infocmp" \
 		 --enable-pc-files --with-pkg-config-libdir="${PREFIX}/lib/pkgconfig"
@@ -60,14 +55,14 @@ package() {
 
     export DESTDIR="${pkgdir}/${SYSROOT}"
     ${MAKE} install
-    rm -rf "${DESTDIR}${PREFIX}/bin"
+    rm -rf "${DESTDIR}${PREFIX}/bin" # ncursesw6-config, without the sysroot
 
-    # Only the wide-character libraries are built: let programs that ask
-    # for the narrow ones (-lncurses, -lcurses, ncurses.pc) use them
+    # only the wide character libraries are built: let -lncurses,
+    # -lcurses and ncurses.pc (etc.) use them
     cd "${DESTDIR}${PREFIX}/lib"
+    ln -sf libncursesw.a libcurses.a
     for lib in ncurses form panel menu; do
 	ln -sf lib${lib}w.a lib${lib}.a
 	ln -sf ${lib}w.pc pkgconfig/${lib}.pc
     done
-    ln -sf libncursesw.a libcurses.a
 }
